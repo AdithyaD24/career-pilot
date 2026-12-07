@@ -1,38 +1,102 @@
+x-api-env: &api-env
+  ENVIRONMENT: production
+  # Set DATABASE_URL in .env to use Supabase; otherwise the local `db` container is used.
+  DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-career}:${POSTGRES_PASSWORD:-career}@db:5432/${POSTGRES_DB:-career}}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  # Required: compose refuses to start without it (see .env.example).
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+  # AI classifier: set OLLAMA_URL=http://ollama:11434 and start with `--profile ai`.
+  OLLAMA_URL: ${OLLAMA_URL:-}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+  GMAIL_SYNC_INTERVAL_MINUTES: ${GMAIL_SYNC_INTERVAL_MINUTES:-15}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  EMAIL_FROM: ${EMAIL_FROM:-CareerPilot <no-reply@careerpilot.local>}
+
 services:
-  api:
-    build: ./backend
-    environment:
-      DATABASE_URL: postgresql+psycopg://career:career@db:5432/career
-      CORS_ORIGINS: http://localhost:3000
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "8000:8000"
-
-  web:
-    build: ./frontend
-    environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
-    depends_on:
-      - api
-    ports:
-      - "3000:3000"
-
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: career
-      POSTGRES_USER: career
-      POSTGRES_PASSWORD: career
+      POSTGRES_DB: ${POSTGRES_DB:-career}
+      POSTGRES_USER: ${POSTGRES_USER:-career}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-career}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U career"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
     volumes:
       - career_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  # One-off job: apply database migrations, then exit.
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *api-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    environment: *api-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  # Syncs connected Gmail accounts every GMAIL_SYNC_INTERVAL_MINUTES.
+  worker:
+    build: ./backend
+    command: ["python", "-m", "app.worker"]
+    environment: *api-env
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Optional open-source model for reading emails: docker compose --profile ai up
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+
+  # Downloads the model once (about 2 GB for qwen2.5:3b), then exits.
+  ollama-pull:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen2.5:3b}"]
+    depends_on:
+      - ollama
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
 
 volumes:
   career_data:
-
+  ollama_models:

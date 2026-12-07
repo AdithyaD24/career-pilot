@@ -1,0 +1,162 @@
+"""Application settings.
+
+All configuration comes from environment variables (or a local `.env` file),
+validated by Pydantic. Nothing else in the app should call `os.getenv`:
+import `get_settings()` instead, so every setting is typed, documented and
+validated in one place.
+"""
+
+from functools import lru_cache
+from typing import Annotated, Literal, Self
+
+from pydantic import SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+DEV_SECRET_KEY = "dev-only-insecure-secret-key-change-me-0000"  # noqa: S105 (rejected in production)
+
+DEFAULT_CANDIDATE_SKILLS = [
+    "react",
+    "next.js",
+    "nextjs",
+    "typescript",
+    "javascript",
+    "python",
+    "fastapi",
+    "django",
+    "postgresql",
+    "rest api",
+    "docker",
+    "git",
+]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "CareerPilot API"
+    app_version: str = "2.0.0"
+    environment: Literal["development", "test", "production"] = "development"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # SQLite file locally; PostgreSQL (e.g. Supabase) in production. See app/db/session.py.
+    database_url: str = "sqlite:///./career_pilot.db"
+    # Connection pool, per worker process. Keep pool_size * workers * replicas under
+    # your Postgres connection limit (Supabase free tier: 60 direct / pooler limits vary).
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    # Recycle connections before poolers/firewalls silently drop idle ones.
+    db_pool_recycle_seconds: int = 300
+
+    # `NoDecode` lets us accept a plain comma-separated string such as
+    # CORS_ORIGINS=http://a.com,http://b.com instead of a JSON list.
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    candidate_skills: Annotated[list[str], NoDecode] = DEFAULT_CANDIDATE_SKILLS
+
+    # JWT signing key. Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"
+    # SecretStr keeps it out of logs and reprs; read it with .get_secret_value().
+    secret_key: SecretStr = SecretStr(DEV_SECRET_KEY)
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    access_token_expire_minutes: int = 60
+
+    # Public URL of the frontend; used to build links in emails (password reset).
+    frontend_url: str = "http://localhost:3000"
+
+    # "Sign in with Google": the OAuth client ID from Google Cloud Console
+    # (APIs & Services -> Credentials). Leave empty to disable Google sign-in.
+    google_client_id: str | None = None
+
+    # Needed for Gmail sync (exchanging the authorization code for a refresh token).
+    google_client_secret: SecretStr | None = None
+
+    password_reset_expire_minutes: int = 30
+
+    # --- Automatic pipeline -------------------------------------------------
+    # Open-source model served by Ollama (https://ollama.com), e.g. http://localhost:11434.
+    # Empty: messages are classified by the built-in keyword rules only.
+    ollama_url: str | None = None
+    ollama_model: str = "qwen2.5:3b"
+    ollama_timeout_seconds: float = 90
+    # Detections at least this confident change the status automatically; weaker ones
+    # become suggestions the user confirms.
+    auto_apply_min_confidence: float = 0.75
+    gmail_sync_interval_minutes: int = 15
+    gmail_initial_lookback_days: int = 30
+    gmail_max_messages_per_sync: int = 50
+    # Encrypts stored Gmail refresh tokens. Derived from SECRET_KEY when empty; set it
+    # separately if you may rotate SECRET_KEY (rotating either needs Gmail reconnects).
+    token_encryption_key: SecretStr | None = None
+
+    # Outgoing email. With no SMTP_HOST, emails are written to the log instead (fine for dev).
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_starttls: bool = True
+    email_from: str = "CareerPilot <no-reply@careerpilot.local>"
+
+    # Login throttling: after this many failed logins within the window, further
+    # attempts get 429 Too Many Requests until the window passes.
+    login_max_failures_per_email: int = 5
+    login_max_failures_per_ip: int = 20
+    login_window_minutes: int = 15
+
+    # Insert a demo user and demo jobs on startup when the table is empty. Never enable in production.
+    seed_demo_data: bool = False
+    # Interactive API docs (/docs, /redoc). Defaults to off in production.
+    docs_enabled: bool | None = None
+
+    @field_validator("cors_origins", "candidate_skills", mode="before")
+    @classmethod
+    def split_comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg_driver(cls, value: str) -> str:
+        # Supabase and most hosts hand out postgres:// or postgresql:// URLs. SQLAlchemy would
+        # then look for psycopg2, but we ship psycopg 3, so name the driver explicitly.
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value.removeprefix(prefix)
+        return value
+
+    @field_validator("ollama_url")
+    @classmethod
+    def empty_ollama_url_means_disabled(cls, value: str | None) -> str | None:
+        return value.rstrip("/") if value else None
+
+    @field_validator("frontend_url")
+    @classmethod
+    def strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def require_real_secret_in_production(self) -> Self:
+        # Fail fast at startup rather than run production with a guessable signing key.
+        key = self.secret_key.get_secret_value()
+        if self.is_production and (key == DEV_SECRET_KEY or len(key) < 32):
+            raise ValueError(
+                "SECRET_KEY must be set to a random value of at least 32 characters in production"
+            )
+        return self
+
+    @field_validator("candidate_skills")
+    @classmethod
+    def lowercase_skills(cls, value: list[str]) -> list[str]:
+        return [skill.lower() for skill in value]
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def show_docs(self) -> bool:
+        return self.docs_enabled if self.docs_enabled is not None else not self.is_production
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Build settings once per process and reuse them."""
+    return Settings()

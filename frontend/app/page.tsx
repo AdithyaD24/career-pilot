@@ -1,56 +1,120 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  Compass,
+  ExternalLink,
+  History,
+  Inbox,
+  IndianRupee,
+  Loader2,
+  LogOut,
+  MapPin,
+  Plus,
+  Search,
+  Trash2
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 
-import { getAnalytics, getJobs, updateStatus } from "../lib/api";
-import type { Analytics, Job, JobStatus } from "../lib/types";
+import { AddJobDialog } from "@/components/add-job-dialog";
+import { AutomationCard } from "@/components/pipeline/gmail-card";
+import { JobHistoryDialog } from "@/components/pipeline/job-history-dialog";
+import { describeResult } from "@/components/pipeline/message-result";
+import { PasteMessageDialog } from "@/components/pipeline/paste-message-dialog";
+import { RecentUpdates } from "@/components/pipeline/recent-updates";
+import { type ConfirmChoice, ReviewQueue } from "@/components/pipeline/review-queue";
+import { StageCards, type StageFilter } from "@/components/pipeline/stage-cards";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from "@/components/ui/dialog";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  ApiError,
+  confirmMessage,
+  deleteJob,
+  dismissMessage,
+  getAnalytics,
+  getGmail,
+  getJobs,
+  getMe,
+  getMessages,
+  undoEvent,
+  updateStatus
+} from "@/lib/api";
+import { clearToken, getToken } from "@/lib/auth";
+import { JOB_STATUSES, STAGES } from "@/lib/pipeline";
+import type { Analytics, GmailStatus, InboundMessage, Job, JobStatus, User } from "@/lib/types";
 
-const statusLabels: Record<JobStatus, string> = {
-  saved: "Saved",
-  applied: "Applied",
-  interview: "Interview",
-  offer: "Offer",
-  rejected: "Closed"
-};
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase())
+    .join("");
+}
 
-const statusOrder: JobStatus[] = ["saved", "applied", "interview", "offer", "rejected"];
+const EMPTY_COUNTS = Object.fromEntries(JOB_STATUSES.map((status) => [status, 0])) as Record<
+  JobStatus,
+  number
+>;
 
 function Logo() {
   return (
     <div className="brand">
-      <span className="logo-mark">C</span>
+      <span className="logo-mark">
+        <Compass className="size-5" />
+      </span>
       <span>CareerPilot</span>
     </div>
   );
 }
 
-function StatCard({
-  label,
-  value,
-  detail,
-  accent
-}: {
-  label: string;
-  value: string | number;
-  detail: string;
-  accent?: boolean;
-}) {
-  return (
-    <article className={`stat-card ${accent ? "stat-accent" : ""}`}>
-      <p>{label}</p>
-      <strong>{value}</strong>
-      <span>{detail}</span>
-    </article>
-  );
+function ctcText(job: Job) {
+  if (job.min_ctc === null && job.max_ctc === null) return null;
+  if (job.min_ctc === null || job.max_ctc === null || job.min_ctc === job.max_ctc) {
+    return `${job.min_ctc ?? job.max_ctc} LPA`;
+  }
+  return `${job.min_ctc}–${job.max_ctc} LPA`;
 }
 
 function JobRow({
   job,
-  onStatus
+  onStatus,
+  onDelete,
+  onHistory
 }: {
   job: Job;
   onStatus: (id: number, status: JobStatus) => void;
+  onDelete: (job: Job) => void;
+  onHistory: (job: Job) => void;
 }) {
+  const ctc = ctcText(job);
+  const details = [
+    job.location && (
+      <>
+        <MapPin className="size-3.5" /> {job.location}
+      </>
+    ),
+    job.work_mode,
+    ctc && (
+      <>
+        <IndianRupee className="size-3.5" /> {ctc}
+      </>
+    )
+  ].filter(Boolean);
+
   return (
     <article className="job-row">
       <div className="company-avatar" aria-hidden="true">
@@ -62,65 +126,168 @@ function JobRow({
             <p className="company">{job.company}</p>
             <h3>{job.role}</h3>
           </div>
-          <span className={`score ${job.match_score >= 85 ? "score-high" : ""}`}>
-            {job.match_score}% match
-          </span>
+          {job.match_score !== null && (
+            <span className={`score ${job.match_score >= 85 ? "score-high" : ""}`}>
+              {job.match_score}% match
+            </span>
+          )}
         </div>
-        <p className="meta">
-          {job.location} <i /> {job.work_mode} <i /> ₹{job.min_ctc}–{job.max_ctc} LPA
-        </p>
-        <div className="skill-list">
-          {job.skills.slice(0, 5).map((skill) => (
-            <span key={skill}>{skill}</span>
-          ))}
-        </div>
+        {details.length > 0 && (
+          <p className="meta">
+            {details.map((detail, index) => (
+              <span key={index} className="contents">
+                {index > 0 && <i />}
+                {detail}
+              </span>
+            ))}
+          </p>
+        )}
+        {job.skills.length > 0 && (
+          <div className="skill-list">
+            {job.skills.slice(0, 5).map((skill) => (
+              <span key={skill}>{skill}</span>
+            ))}
+          </div>
+        )}
       </div>
       <div className="row-actions">
-        <select
-          aria-label={`Status for ${job.role} at ${job.company}`}
-          value={job.status}
-          onChange={(event) => onStatus(job.id, event.target.value as JobStatus)}
+        <Select value={job.status} onValueChange={(value) => onStatus(job.id, value as JobStatus)}>
+          <SelectTrigger className="w-36 bg-card" aria-label={`Stage for ${job.role} at ${job.company}`}>
+            <span className="stage-dot" style={{ background: STAGES[job.status].color }} aria-hidden="true" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {JOB_STATUSES.map((status) => (
+              <SelectItem key={status} value={status}>
+                {STAGES[status].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={() => onHistory(job)}
+          aria-label={`History of ${job.role} at ${job.company}`}
         >
-          {statusOrder.map((status) => (
-            <option key={status} value={status}>
-              {statusLabels[status]}
-            </option>
-          ))}
-        </select>
+          <History />
+        </Button>
         {job.source_url && (
-          <a href={job.source_url} target="_blank" rel="noreferrer" aria-label="Open job listing">
-            ↗
-          </a>
+          <Button variant="outline" size="icon" asChild>
+            <a href={job.source_url} target="_blank" rel="noreferrer" aria-label="Open job listing">
+              <ExternalLink />
+            </a>
+          </Button>
         )}
+        <Button
+          variant="outline"
+          size="icon"
+          className="hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+          onClick={() => onDelete(job)}
+          aria-label={`Delete ${job.role} at ${job.company}`}
+        >
+          <Trash2 />
+        </Button>
       </div>
     </article>
   );
 }
 
 export default function Dashboard() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
-  const [filter, setFilter] = useState<JobStatus | "all">("all");
+  const [suggestions, setSuggestions] = useState<InboundMessage[]>([]);
+  const [recent, setRecent] = useState<InboundMessage[]>([]);
+  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [filter, setFilter] = useState<StageFilter>("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Job | null>(null);
+  const [historyJob, setHistoryJob] = useState<Job | null>(null);
+  const today = useMemo(
+    () =>
+      new Date()
+        .toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })
+        .toUpperCase(),
+    []
+  );
 
-  const loadData = async () => {
-    try {
-      const [jobData, analyticsData] = await Promise.all([getJobs(), getAnalytics()]);
-      setJobs(jobData);
-      setAnalytics(analyticsData);
-      setError("");
-    } catch {
-      setError("The API is unavailable. Start the FastAPI service on port 8000.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const signOut = useCallback(() => {
+    clearToken();
+    router.replace("/login");
+  }, [router]);
+
+  /** If the session expired, send the user to the login page. Returns true when it did. */
+  const redirectIfUnauthorized = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) {
+        signOut();
+        return true;
+      }
+      return false;
+    },
+    [signOut]
+  );
+
+  /** Reload everything the automatic pipeline can change. */
+  const refresh = useCallback(async () => {
+    const [jobData, analyticsData, pending, latest] = await Promise.all([
+      getJobs(),
+      getAnalytics(),
+      getMessages(["suggested"], 50),
+      getMessages(["applied", "created", "confirmed"], 6)
+    ]);
+    setJobs(jobData.items);
+    setAnalytics(analyticsData);
+    setSuggestions(pending.items);
+    setRecent(latest.items);
+  }, []);
+
+  const softRefresh = useCallback(() => {
+    refresh().catch((err) => redirectIfUnauthorized(err));
+  }, [refresh, redirectIfUnauthorized]);
 
   useEffect(() => {
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    const loadData = async () => {
+      try {
+        const [me] = await Promise.all([getMe(), refresh()]);
+        setUser(me);
+        setError("");
+        setGmail(await getGmail().catch(() => null));
+      } catch (err) {
+        if (redirectIfUnauthorized(err)) return;
+        setError("The API is unavailable. Check that the FastAPI service is running.");
+      } finally {
+        setLoading(false);
+      }
+    };
     void loadData();
-  }, []);
+  }, [router, redirectIfUnauthorized, refresh]);
+
+  // While Gmail syncs in the background, poll until it's done, then show the results.
+  const syncing = gmail?.syncing ?? false;
+  useEffect(() => {
+    if (!syncing) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const status = await getGmail();
+        setGmail(status);
+        if (!status.syncing) softRefresh();
+      } catch {
+        // Try again on the next tick.
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [syncing, softRefresh]);
 
   const visibleJobs = useMemo(() => {
     const needle = query.toLowerCase();
@@ -131,121 +298,237 @@ export default function Dashboard() {
     );
   }, [filter, jobs, query]);
 
+  const handleCreated = (job: Job) => {
+    setJobs((current) => [job, ...current]);
+    softRefresh();
+    toast.success(`Added ${job.role} at ${job.company}`);
+  };
+
+  const undo = async (eventId: number) => {
+    try {
+      const { job } = await undoEvent(eventId);
+      toast.success(job ? `Undone: back to ${STAGES[job.status].label}` : "Undone: the job was removed");
+      if (!job) setHistoryJob(null);
+      else setHistoryJob((current) => (current?.id === job.id ? job : current));
+      await refresh();
+    } catch (err) {
+      if (redirectIfUnauthorized(err)) return;
+      toast.error(err instanceof Error ? err.message : "Could not undo");
+    }
+  };
+
+  const handleProcessed = (message: InboundMessage) => {
+    const { title, kind } = describeResult(message);
+    const eventId = message.event_id;
+    const options = eventId ? { action: { label: "Undo", onClick: () => void undo(eventId) } } : {};
+    if (kind === "success") toast.success(title, options);
+    else toast.info(title);
+    softRefresh();
+  };
+
+  const handleConfirm = async (message: InboundMessage, choice: ConfirmChoice) => {
+    try {
+      handleProcessed(await confirmMessage(message.id, choice));
+    } catch (err) {
+      if (redirectIfUnauthorized(err)) return;
+      toast.error(err instanceof Error ? err.message : "Could not apply the update");
+    }
+  };
+
+  const handleDismiss = async (message: InboundMessage) => {
+    try {
+      await dismissMessage(message.id);
+      setSuggestions((current) => current.filter((item) => item.id !== message.id));
+    } catch (err) {
+      if (redirectIfUnauthorized(err)) return;
+      toast.error(err instanceof Error ? err.message : "Could not dismiss");
+    }
+  };
+
+  const confirmDelete = async () => {
+    const job = pendingDelete;
+    if (!job) return;
+    setPendingDelete(null);
+    const previous = jobs;
+    setJobs((current) => current.filter((item) => item.id !== job.id));
+    try {
+      await deleteJob(job.id);
+      softRefresh();
+      toast.success(`Deleted ${job.role} at ${job.company}`);
+    } catch (err) {
+      if (redirectIfUnauthorized(err)) return;
+      setJobs(previous);
+      toast.error("The opportunity could not be deleted. Please try again.");
+    }
+  };
+
   const handleStatus = async (id: number, status: JobStatus) => {
     const previous = jobs;
     setJobs((current) => current.map((job) => (job.id === id ? { ...job, status } : job)));
     try {
       await updateStatus(id, status);
-      const freshAnalytics = await getAnalytics();
-      setAnalytics(freshAnalytics);
-    } catch {
+      softRefresh();
+    } catch (err) {
+      if (redirectIfUnauthorized(err)) return;
       setJobs(previous);
-      setError("The status could not be updated. Please try again.");
+      toast.error("The status could not be updated. Please try again.");
     }
   };
+
+  const filterLabel = filter === "all" ? "All applications" : STAGES[filter].label;
 
   return (
     <main>
       <header className="topbar">
         <Logo />
         <div className="top-actions">
-          <button className="icon-button" aria-label="Notifications">
-            ◌
-          </button>
-          <div className="profile-chip">
-            <span>AD</span>
-            <div>
-              <strong>Adithya</strong>
-              <small>Software developer</small>
+          {user && (
+            <div className="profile-chip">
+              <span aria-hidden="true">{initials(user.full_name)}</span>
+              <div>
+                <strong>{user.full_name}</strong>
+                <small>{user.email}</small>
+              </div>
             </div>
-          </div>
+          )}
+          <Button variant="outline" onClick={signOut}>
+            <LogOut /> Sign out
+          </Button>
         </div>
       </header>
 
       <div className="shell">
         <section className="hero">
           <div>
-            <p className="eyebrow">THURSDAY, 23 JULY</p>
+            <p className="eyebrow" suppressHydrationWarning>
+              {today}
+            </p>
             <h1>Your next role is a pipeline.</h1>
             <p className="hero-copy">
-              Keep the right opportunities moving and focus your energy where the match is strongest.
+              Recruiter emails update each application&apos;s stage on their own, so you can see at a
+              glance where everything stands.
             </p>
           </div>
-          <button className="primary-button">＋ Add opportunity</button>
+          <Button size="lg" className="h-11 px-5" onClick={() => setDialogOpen(true)}>
+            <Plus /> Add opportunity
+          </Button>
         </section>
 
-        <section className="stats" aria-label="Application overview">
-          <StatCard
-            label="Active pipeline"
-            value={analytics?.active ?? "—"}
-            detail={`${analytics?.total ?? 0} opportunities tracked`}
-          />
-          <StatCard
-            label="Interviews"
-            value={analytics?.interviews ?? "—"}
-            detail="Keep the momentum"
-          />
-          <StatCard
-            label="Average match"
-            value={analytics ? `${analytics.average_match}%` : "—"}
-            detail="Based on your core stack"
-            accent
-          />
-          <StatCard
-            label="Offers"
-            value={analytics?.offers ?? "—"}
-            detail="Your work is paying off"
-          />
-        </section>
+        <StageCards
+          counts={analytics?.pipeline ?? EMPTY_COUNTS}
+          total={analytics?.total ?? 0}
+          selected={filter}
+          onSelect={setFilter}
+        />
+        {analytics && (
+          <p className="pipeline-summary">
+            <span>
+              <strong>{analytics.active}</strong> active
+            </span>
+            <span>
+              <strong>{analytics.response_rate}%</strong> response rate
+            </span>
+            {jobs.some((job) => job.match_score !== null) && (
+              <span>
+                <strong>{analytics.average_match}%</strong> average match
+              </span>
+            )}
+          </p>
+        )}
+
+        <ReviewQueue
+          messages={suggestions}
+          jobs={jobs}
+          onConfirm={handleConfirm}
+          onDismiss={handleDismiss}
+        />
+
+        <div className="automation-grid">
+          <AutomationCard status={gmail} onStatus={setGmail} onPaste={() => setPasteOpen(true)} />
+          <RecentUpdates messages={recent} onUndo={(eventId) => void undo(eventId)} />
+        </div>
 
         <section className="workspace">
           <div className="section-heading">
             <div>
               <p className="eyebrow">OPPORTUNITY BOARD</p>
-              <h2>Applications</h2>
+              <h2>
+                {filterLabel}{" "}
+                <span className="text-base font-semibold text-muted-foreground">({visibleJobs.length})</span>
+              </h2>
             </div>
-            <label className="search">
-              <span>⌕</span>
-              <input
+            <InputGroup className="h-10 w-full bg-card sm:w-80">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search company, role or skill"
+                aria-label="Search applications"
               />
-            </label>
+            </InputGroup>
           </div>
 
-          <nav className="filters" aria-label="Filter applications">
-            {(["all", ...statusOrder] as const).map((status) => (
-              <button
-                key={status}
-                className={filter === status ? "active" : ""}
-                onClick={() => setFilter(status)}
-              >
-                {status === "all" ? "All roles" : statusLabels[status]}
-                <span>
-                  {status === "all"
-                    ? jobs.length
-                    : jobs.filter((job) => job.status === status).length}
-                </span>
-              </button>
-            ))}
-          </nav>
-
-          {error && <p className="error-banner">{error}</p>}
+          {error && (
+            <Alert variant="destructive" className="mx-7 my-6 w-auto">
+              <AlertCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
           {loading ? (
-            <div className="empty-state">Loading your pipeline…</div>
+            <div className="empty-state">
+              <Loader2 className="mx-auto mb-2 size-5 animate-spin" />
+              Loading your pipeline…
+            </div>
           ) : visibleJobs.length ? (
             <div className="job-list">
               {visibleJobs.map((job) => (
-                <JobRow key={job.id} job={job} onStatus={handleStatus} />
+                <JobRow
+                  key={job.id}
+                  job={job}
+                  onStatus={handleStatus}
+                  onDelete={setPendingDelete}
+                  onHistory={setHistoryJob}
+                />
               ))}
             </div>
           ) : (
-            <div className="empty-state">No opportunities match this view.</div>
+            <div className="empty-state">
+              <Inbox className="mx-auto mb-2 size-6" />
+              {filter === "all" ? "No opportunities match this view." : `Nothing in ${filterLabel} right now.`}
+            </div>
           )}
         </section>
       </div>
+
+      <AddJobDialog open={dialogOpen} onOpenChange={setDialogOpen} onCreated={handleCreated} />
+      <PasteMessageDialog
+        open={pasteOpen}
+        onOpenChange={setPasteOpen}
+        onProcessed={handleProcessed}
+        aiEnabled={gmail?.ai_enabled ?? false}
+      />
+      <JobHistoryDialog job={historyJob} onOpenChange={(open) => !open && setHistoryJob(null)} onUndo={undo} />
+
+      <Dialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete this opportunity?</DialogTitle>
+            <DialogDescription>
+              {pendingDelete && `${pendingDelete.role} at ${pendingDelete.company} will be removed permanently.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline">Cancel</Button>
+            </DialogClose>
+            <Button variant="destructive" onClick={confirmDelete}>
+              <Trash2 /> Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }
-

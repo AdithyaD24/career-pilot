@@ -1,4 +1,13 @@
-export type JobStatus = "saved" | "applied" | "interview" | "offer" | "rejected";
+export type JobStatus =
+  | "saved"
+  | "applied"
+  | "in_review"
+  | "assessment"
+  | "interview"
+  | "offer"
+  | "accepted"
+  | "rejected"
+  | "withdrawn";
 export type WorkMode = "remote" | "hybrid" | "onsite";
 
 export interface Job {
@@ -6,16 +15,42 @@ export interface Job {
   company: string;
   role: string;
   location: string;
-  work_mode: WorkMode;
+  work_mode: WorkMode | null;
   status: JobStatus;
-  min_ctc: number;
-  max_ctc: number;
+  min_ctc: number | null;
+  max_ctc: number | null;
   skills: string[];
   source_url: string;
   notes: string;
   follow_up_on: string | null;
-  match_score: number;
+  /** Null when the job lists no skills. */
+  match_score: number | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface User {
+  id: number;
+  email: string;
+  full_name: string;
+  created_at: string;
+  has_password: boolean;
+  google_linked: boolean;
+}
+
+export interface Token {
+  access_token: string;
+  token_type: "bearer";
+  expires_in: number;
+}
+
+export type JobInput = Omit<Job, "id" | "match_score" | "created_at" | "updated_at">;
+
+export interface JobPage {
+  items: Job[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface Analytics {
@@ -24,6 +59,69 @@ export interface Analytics {
   interviews: number;
   offers: number;
   average_match: number;
+  /** Percent of applications that got any answer. */
+  response_rate: number;
   pipeline: Record<JobStatus, number>;
 }
 
+
+export type MessageOutcome =
+  | "applied"
+  | "created"
+  | "suggested"
+  | "confirmed"
+  | "dismissed"
+  | "no_change"
+  | "ignored";
+
+/** An email or pasted message the backend classified. */
+export interface InboundMessage {
+  id: number;
+  source: "gmail" | "paste";
+  sender: string;
+  subject: string;
+  snippet: string;
+  received_at: string;
+  detected_status: JobStatus | null;
+  detected_company: string;
+  detected_role: string;
+  confidence: number;
+  classifier: string;
+  reason: string;
+  outcome: MessageOutcome;
+  job_id: number | null;
+  job_company: string | null;
+  job_role: string | null;
+  /** Set when the change this message made can still be undone. */
+  event_id: number | null;
+}
+
+export interface InboundMessagePage {
+  items: InboundMessage[];
+  total: number;
+}
+
+export interface JobEvent {
+  id: number;
+  job_id: number;
+  from_status: JobStatus | null;
+  to_status: JobStatus;
+  source: "manual" | "message" | "undo";
+  message_id: number | null;
+  message_subject: string | null;
+  undone: boolean;
+  can_undo: boolean;
+  created_at: string;
+}
+
+export interface GmailStatus {
+  available: boolean;
+  connected: boolean;
+  google_email: string | null;
+  last_synced_at: string | null;
+  last_error: string;
+  messages_processed: number;
+  syncing: boolean;
+  ai_enabled: boolean;
+  ai_model: string | null;
+}

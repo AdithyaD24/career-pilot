@@ -9,3 +9,5 @@ node_modules/
 *.tsbuildinfo
 coverage/
 .DS_Store
+*.db.bak
+.ruff_cache/
