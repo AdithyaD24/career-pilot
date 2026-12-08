@@ -4,17 +4,16 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Loader2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 
 import { AuthShell } from "@/components/auth/auth-shell";
 import { GoogleButton } from "@/components/auth/google-button";
 import { PasswordField, TextField } from "@/components/form-fields";
+import { useRedirectIfSignedIn, useSession } from "@/components/session-provider";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
 import { register } from "@/lib/api";
-import { getToken, setToken } from "@/lib/auth";
 import { registerSchema, type RegisterValues } from "@/lib/validation";
 
 export default function RegisterPage() {
@@ -24,15 +23,13 @@ export default function RegisterPage() {
     defaultValues: { fullName: "", email: "", password: "", confirmPassword: "" }
   });
 
-  useEffect(() => {
-    if (getToken()) router.replace("/");
-  }, [router]);
+  const { signIn } = useSession();
+  useRedirectIfSignedIn();
 
   const onSubmit = async (values: RegisterValues) => {
     try {
       // confirmPassword is only checked here in the browser; the API needs the password once.
-      const token = await register(values.email, values.fullName, values.password);
-      setToken(token.access_token);
+      signIn(await register(values.email, values.fullName, values.password));
       router.replace("/");
     } catch (error) {
       form.setError("root", { message: error instanceof Error ? error.message : "Sign-up failed" });

@@ -6,6 +6,9 @@ x-api-env: &api-env
   # Required: compose refuses to start without it (see .env.example).
   SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
   FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+  # Session cookies: Secure by default in production (browsers allow that on http://localhost).
+  COOKIE_SECURE: ${COOKIE_SECURE:-}
+  COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
   GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
   TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}

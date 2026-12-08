@@ -3,13 +3,17 @@
 Passwords: never store them. Store an Argon2 hash; to log in, hash the
 attempt and compare. pwdlib handles salting and constant-time comparison.
 
-Tokens: after login the client receives a signed JWT and sends it back on
-every request as `Authorization: Bearer <token>`. The server verifies the
-signature with SECRET_KEY, so it needs no session storage. The token is
-signed, NOT encrypted: anyone can read its claims, so never put secrets in it.
+Access tokens: a short-lived signed JWT naming the user and their session
+(`sid`). Browsers get it in an httpOnly cookie; API clients may send it as
+`Authorization: Bearer <token>`. It is signed, NOT encrypted: anyone can read
+its claims, so never put secrets in it. Sessions and refresh tokens live in
+app/services/sessions.py.
 """
 
+import hashlib
+import hmac
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 import jwt
 from pwdlib import PasswordHash
@@ -34,28 +38,84 @@ def verify_password(password: str, hashed: str | None) -> bool:
     return password_hash.verify(password, hashed)
 
 
-def create_access_token(user_id: int) -> str:
+class AccessClaims(NamedTuple):
+    user_id: int
+    session_id: int
+
+
+def _secret() -> str:
+    return get_settings().secret_key.get_secret_value()
+
+
+def create_access_token(user_id: int, session_id: int) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
     claims = {
         "sub": str(user_id),  # subject: who the token belongs to
+        "sid": session_id,  # which session; revoking the session kills the token at once
+        "typ": "access",
         "iat": now,  # issued at
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),  # expiry
     }
-    return jwt.encode(claims, settings.secret_key.get_secret_value(), algorithm=settings.jwt_algorithm)
+    return jwt.encode(claims, _secret(), algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> tuple[int, int] | None:
-    """Return (user_id, issued_at_unix_seconds) if the token is valid and unexpired, else None."""
-    settings = get_settings()
+def _decode(token: str, purpose: str, required: list[str]) -> dict | None:
     try:
         claims = jwt.decode(
             token,
-            settings.secret_key.get_secret_value(),
+            _secret(),
             # Pin the algorithm: never let the token choose how it is verified.
-            algorithms=[settings.jwt_algorithm],
-            options={"require": ["sub", "exp", "iat"]},
+            algorithms=[get_settings().jwt_algorithm],
+            options={"require": ["sub", "exp", "typ", *required]},
         )
-        return int(claims["sub"]), int(claims["iat"])
-    except (jwt.InvalidTokenError, ValueError):
+    except jwt.InvalidTokenError:
+        return None
+    # A token made for one purpose (e.g. email verification) must never work as another.
+    return claims if claims.get("typ") == purpose else None
+
+
+def decode_access_token(token: str) -> AccessClaims | None:
+    """Return who the token belongs to if it is valid and unexpired, else None."""
+    claims = _decode(token, "access", ["sid", "iat"])
+    try:
+        return AccessClaims(int(claims["sub"]), int(claims["sid"])) if claims else None
+    except (TypeError, ValueError):
+        return None
+
+
+def csrf_token_for(session_id: int) -> str:
+    """CSRF token for a session: an HMAC only the server can compute.
+
+    Cookies are sent automatically, so a cookie-authenticated request that changes
+    something must also carry this value in the X-CSRF-Token header. Another site can
+    make the browser send our cookies, but it can't read this value, so it can't forge
+    the header.
+    """
+    message = f"csrf:{session_id}".encode()
+    return hmac.new(_secret().encode(), message, hashlib.sha256).hexdigest()
+
+
+def csrf_token_matches(session_id: int, candidate: str | None) -> bool:
+    return bool(candidate) and hmac.compare_digest(csrf_token_for(session_id), candidate)
+
+
+def create_email_verification_token(user_id: int, email: str) -> str:
+    settings = get_settings()
+    now = datetime.now(UTC)
+    claims = {
+        "sub": str(user_id),
+        "email": email,  # changing the email invalidates old links
+        "typ": "verify_email",
+        "iat": now,
+        "exp": now + timedelta(hours=settings.email_verification_expire_hours),
+    }
+    return jwt.encode(claims, _secret(), algorithm=settings.jwt_algorithm)
+
+
+def decode_email_verification_token(token: str) -> tuple[int, str] | None:
+    claims = _decode(token, "verify_email", ["email"])
+    try:
+        return (int(claims["sub"]), str(claims["email"])) if claims else None
+    except (TypeError, ValueError):
         return None

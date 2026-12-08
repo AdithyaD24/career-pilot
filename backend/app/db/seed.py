@@ -78,7 +78,13 @@ def seed_demo_data() -> None:
     with SessionLocal() as db:
         if db.scalar(select(User.id).where(User.email == DEMO_EMAIL)) is not None:
             return
-        user = User(email=DEMO_EMAIL, full_name="Demo User", hashed_password=hash_password(DEMO_PASSWORD))
+        user = User(
+            email=DEMO_EMAIL,
+            full_name="Demo User",
+            hashed_password=hash_password(DEMO_PASSWORD),
+            email_verified=True,
+            skills=list(get_settings().candidate_skills),
+        )
         db.add(user)
         db.flush()  # assigns user.id without committing yet
         db.add_all(Job(**item, user_id=user.id) for item in DEMO_JOBS)

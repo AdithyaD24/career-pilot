@@ -1,6 +1,8 @@
-import { clearToken, getToken } from "./auth";
+import { API_BASE } from "./config";
+import { markExpired, refreshSession, sessionStore } from "./session";
 import type {
   Analytics,
+  DeviceSession,
   GmailStatus,
   InboundMessage,
   InboundMessagePage,
@@ -10,14 +12,9 @@ import type {
   JobPage,
   JobStatus,
   MessageOutcome,
-  Token,
+  SessionResponse,
   User
 } from "./types";
-
-// NEXT_PUBLIC_* variables are inlined into the browser bundle at BUILD time,
-// so set this before `npm run build` (the Dockerfile takes it as a build arg).
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
-const API_BASE = `${API_URL}/api/v1`;
 
 export class ApiError extends Error {
   constructor(
@@ -44,20 +41,35 @@ function describeError(body: unknown, status: number): string {
   return `Request failed with status ${status}`;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getToken();
-  const response = await fetch(`${API_BASE}${path}`, {
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+// Auth routes manage the session themselves: a 401 there is a real answer, not an expired token.
+const NO_RETRY = ["/auth/login", "/auth/register", "/auth/google", "/auth/refresh", "/auth/logout"];
+
+function send(path: string, options: RequestInit | undefined): Promise<Response> {
+  const method = (options?.method ?? "GET").toUpperCase();
+  const csrf = sessionStore.getState().csrfToken;
+  return fetch(`${API_BASE}${path}`, {
     ...options,
+    // Send the session cookies (the API is on another port/subdomain of the same site).
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(csrf && !SAFE_METHODS.has(method) ? { "X-CSRF-Token": csrf } : {}),
       ...options?.headers
     },
     cache: "no-store"
   });
-  if (response.status === 401 && token) {
-    // Expired or revoked token: forget it so the app sends the user back to /login.
-    clearToken();
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  let response = await send(path, options);
+  if (response.status === 401 && !NO_RETRY.some((prefix) => path.startsWith(prefix))) {
+    // The access token expired: renew it with the refresh cookie and try once more.
+    if (await refreshSession()) {
+      response = await send(path, options);
+    } else {
+      markExpired(); // the session is over; the session dialog asks the user to sign in
+    }
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
@@ -68,20 +80,37 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 // Login uses the OAuth2 password flow: a form-encoded body with `username` (the email) and `password`.
 export const login = (email: string, password: string) =>
-  request<Token>("/auth/login", {
+  request<SessionResponse>("/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ username: email, password })
   });
 export const register = (email: string, fullName: string, password: string) =>
-  request<Token>("/auth/register", {
+  request<SessionResponse>("/auth/register", {
     method: "POST",
     body: JSON.stringify({ email, full_name: fullName, password })
   });
 export const getMe = () => request<User>("/auth/me");
-/** Exchange the ID token from Google's button for our own access token. */
+/** Exchange the ID token from Google's button for a session. */
 export const googleLogin = (credential: string) =>
-  request<Token>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) });
+  request<SessionResponse>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) });
+export const logout = () => request<void>("/auth/logout", { method: "POST" });
+export const logoutEverywhere = () => request<void>("/auth/logout-all", { method: "POST" });
+export const getSessions = () => request<DeviceSession[]>("/auth/sessions");
+export const revokeSession = (id: number) => request<void>(`/auth/sessions/${id}`, { method: "DELETE" });
+export const updateProfile = (changes: Partial<Pick<User, "full_name" | "skills" | "email_reminders">>) =>
+  request<User>("/auth/me", { method: "PATCH", body: JSON.stringify(changes) });
+export const changePassword = (currentPassword: string | null, newPassword: string) =>
+  request<User>("/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+  });
+export const deleteAccount = (password: string | null) =>
+  request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ confirm: "DELETE", password }) });
+export const verifyEmail = (token: string) =>
+  request<{ detail: string }>("/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) });
+export const resendVerification = () =>
+  request<{ detail: string }>("/auth/verify-email/resend", { method: "POST" });
 export const forgotPassword = (email: string) =>
   request<{ detail: string }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
 export const resetPassword = (token: string, password: string) =>
@@ -96,6 +125,8 @@ export const createJob = (job: JobInput) =>
   request<Job>("/jobs", { method: "POST", body: JSON.stringify(job) });
 export const updateStatus = (id: number, status: JobStatus) =>
   request<Job>(`/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+export const updateJob = (id: number, job: JobInput) =>
+  request<Job>(`/jobs/${id}`, { method: "PATCH", body: JSON.stringify(job) });
 export const deleteJob = (id: number) => request<void>(`/jobs/${id}`, { method: "DELETE" });
 
 // --- Automatic pipeline ---------------------------------------------------------------------

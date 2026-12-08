@@ -24,6 +24,9 @@ This repository demonstrates production-oriented skills commonly requested in Re
 - **Automatic pipeline**: recruiter emails (Gmail sync) and pasted messages move each job to the
   right stage. A local open-source AI model reads them, with keyword rules as a second opinion.
 - Uncertain detections become suggestions to confirm; every change has a history and can be undone
+- Edit any job; follow-up dates show as due/overdue and the worker emails a daily reminder
+- Settings: your own skills (for match scores), password, signed-in devices, delete account
+- Secure cookie sessions that renew while you work and ask "Still there?" when you're idle
 - Add, update, and delete job applications
 - Deterministic match scoring against a developer profile
 - Upcoming interview and follow-up indicators
@@ -151,6 +154,21 @@ model runs on your own machine, so email text is never sent to a third-party AI 
 The refresh token is encrypted at rest (Fernet, key from `TOKEN_ENCRYPTION_KEY` or `SECRET_KEY`).
 **Disconnect** deletes it and revokes access at Google.
 
+## Sessions and security
+
+- Signing in sets two **httpOnly cookies**: a 15-minute access token and a refresh token that
+  only `/api/v1/auth` ever receives. Page scripts can't read either, so an XSS bug can't steal
+  the session. Changes also need an `X-CSRF-Token` header.
+- **While you work, the session renews itself.** After 10 idle minutes, a "Still there?" dialog
+  asks first; **Continue** resumes without signing in again. A session ends after 7 days
+  without use or 30 days in total.
+- Refresh tokens are single-use: reusing an old one (a stolen copy) ends the session.
+- **Settings** shows every signed-in device, so you can sign one out or sign out everywhere.
+  Changing or resetting the password signs out the other devices.
+- **Deploying:** the browser only sends the cookies if the site and the API are on the *same
+  site*, e.g. `app.example.com` and `api.example.com` (or one domain with a reverse proxy).
+  Serve both over HTTPS: cookies are `Secure` in production.
+
 ## Password reset emails
 
 "Forgot password?" emails a link that works once and expires after
@@ -218,11 +236,19 @@ Keep `workers × replicas × that` under your Supabase plan's connection limit.
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Proxies trusted to set `X-Forwarded-For` (Docker) |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated origins allowed to call the API |
 | `SECRET_KEY` | dev-only value | JWT signing key; **required** (random, 32+ chars) in production |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | How long a login lasts |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (renewed automatically) |
+| `REFRESH_TOKEN_IDLE_DAYS` | `7` | A session ends after this many days without use |
+| `SESSION_MAX_DAYS` | `30` | ...and after this many days in total |
+| `COOKIE_SECURE` | on in production | Send session cookies over HTTPS only |
+| `COOKIE_SAMESITE` | `lax` | `lax` or `strict` |
+| `COOKIE_DOMAIN` | empty | Only if the API and site need a shared parent domain |
+| `EMAIL_VERIFICATION_EXPIRE_HOURS` | `48` | Email confirmation link lifetime |
+| `PASTE_MAX_PER_HOUR` | `30` | Pasted messages per user per hour |
+| `FOLLOW_UP_REMINDERS_ENABLED` | `true` | Worker emails due follow-ups (confirmed emails only) |
 | `SEED_DEMO_DATA` | `false` | Create `demo@careerpilot.dev` / `demo-password` with sample jobs (never in production) |
 | `DOCS_ENABLED` | on unless production | Serve `/docs`, `/redoc` and `/openapi.json` |
 | `LOG_LEVEL` | `INFO` | Python log level |
-| `CANDIDATE_SKILLS` | built-in list | Comma-separated skills used for match scoring |
+| `CANDIDATE_SKILLS` | built-in list | Skills given to the demo account (users set their own in Settings) |
 | `WEB_CONCURRENCY` | `2` | Uvicorn worker processes (Docker) |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | API URL used by the browser (frontend build time) |
 
@@ -241,21 +267,35 @@ TEST_POSTGRES_URL=postgresql+psycopg://user:pass@localhost:5432/test pytest test
 cd frontend
 npm run lint
 npm run build
+# End-to-end browser tests. They start their own API (:8010, throwaway SQLite) and site (:3010).
+npx playwright install chromium              # once (or use an installed Chrome: PW_CHANNEL=chrome)
+PYTHON=.venv/bin/python npm run test:e2e     # PYTHON = the backend's Python, relative to backend/
 ```
 
 ## API
 
-All application routes are versioned under `/api/v1`. Everything except `/health/*` and
-the `/auth/*` sign-in, sign-up and password-reset routes requires `Authorization: Bearer <token>`, and users only
-ever see their own jobs.
+All application routes are versioned under `/api/v1`. Everything except `/health/*` and the
+sign-in, sign-up, refresh and password-reset routes needs a session: browsers use the httpOnly
+session cookies (plus an `X-CSRF-Token` header on changes), and API clients can send
+`Authorization: Bearer <access_token>` instead. Users only ever see their own data.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
 | `GET` | `/health/live` | Process is up (liveness probe) |
 | `GET` | `/health/ready` | Database reachable (readiness probe) |
-| `POST` | `/api/v1/auth/register` | Create an account, returns a token |
+| `POST` | `/api/v1/auth/register` | Create an account and sign in (sends a confirmation email) |
 | `POST` | `/api/v1/auth/login` | OAuth2 password login (form: `username`, `password`) |
-| `POST` | `/api/v1/auth/google` | Exchange a Google ID token for an access token |
+| `POST` | `/api/v1/auth/google` | Sign in with a Google ID token |
+| `POST` | `/api/v1/auth/refresh` | Renew the session (refresh cookie; rotates it) |
+| `POST` | `/api/v1/auth/logout` | Sign out this browser |
+| `POST` | `/api/v1/auth/logout-all` | Sign out every device |
+| `GET` | `/api/v1/auth/sessions` | Devices where you're signed in |
+| `DELETE` | `/api/v1/auth/sessions/{id}` | Sign out one device |
+| `PATCH` | `/api/v1/auth/me` | Update name, skills, reminder preference |
+| `POST` | `/api/v1/auth/change-password` | Change (or first set) the password; signs out other devices |
+| `DELETE` | `/api/v1/auth/me` | Delete the account and all its data |
+| `POST` | `/api/v1/auth/verify-email` | Confirm the email with the emailed token |
+| `POST` | `/api/v1/auth/verify-email/resend` | Send the confirmation email again |
 | `POST` | `/api/v1/auth/forgot-password` | Email a reset link (same answer for every email) |
 | `POST` | `/api/v1/auth/reset-password` | Set a new password with the emailed token |
 | `GET` | `/api/v1/auth/me` | The current user |

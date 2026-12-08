@@ -13,7 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
 import { resetPassword } from "@/lib/api";
-import { clearToken } from "@/lib/auth";
+import { markAnonymous } from "@/lib/session";
 import { resetPasswordSchema, type ResetPasswordValues } from "@/lib/validation";
 
 function ResetPasswordForm() {
@@ -28,7 +28,7 @@ function ResetPasswordForm() {
   const onSubmit = async (values: ResetPasswordValues) => {
     try {
       await resetPassword(token, values.password);
-      clearToken(); // the backend signed out every session; drop any stale token here too
+      markAnonymous({ broadcast: true }); // the backend signed out every session, this one included
       setDone(true);
     } catch (error) {
       form.setError("root", { message: error instanceof Error ? error.message : "Could not reset password" });

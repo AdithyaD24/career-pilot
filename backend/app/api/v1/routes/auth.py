@@ -1,69 +1,129 @@
-"""Sign up, log in (password or Google), password reset, and "who am I"."""
+"""Sign up, sign in (password or Google), sessions, account settings and password reset.
+
+Every sign-in creates a *session* (see services/sessions.py) and sets two httpOnly
+cookies: a 15-minute access token and a refresh token. The browser renews the
+access token with POST /auth/refresh. The JSON body also carries the access token,
+so API clients and the /docs "Authorize" button can use `Authorization: Bearer`.
+"""
 
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Request, Response, status
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentAuth, CurrentUser, DbSession
 from app.core.config import get_settings
+from app.core.cookies import ACCESS_COOKIE, REFRESH_COOKIE, clear_session_cookies, set_session_cookies
 from app.core.email import send_email
-from app.core.errors import ServiceUnavailableError, UnauthorizedError
+from app.core.errors import BadRequestError, NotFoundError, ServiceUnavailableError, UnauthorizedError
 from app.core.google import verify_google_id_token
-from app.core.security import create_access_token
-from app.models import User
+from app.core.security import (
+    create_access_token,
+    create_email_verification_token,
+    csrf_token_for,
+    decode_access_token,
+)
+from app.models import User, UserSession
 from app.schemas import (
+    ChangePassword,
+    DeleteAccount,
     ForgotPasswordRequest,
     GoogleLogin,
     Message,
+    ProfileUpdate,
     ResetPasswordRequest,
-    Token,
+    SessionRead,
+    SessionResponse,
     UserCreate,
     UserRead,
+    VerifyEmail,
 )
-from app.services import login_throttle
+from app.services import login_throttle, sessions
 from app.services import users as user_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+RefreshCookie = Annotated[str | None, Cookie(alias=REFRESH_COOKIE)]
 
-def _issue_token(user: User) -> Token:
-    return Token(
-        access_token=create_access_token(user.id),
+
+def _client_ip(request: Request) -> str:
+    # Behind a proxy this is the real client IP only if uvicorn trusts that proxy
+    # (FORWARDED_ALLOW_IPS); otherwise clients could fake X-Forwarded-For.
+    return request.client.host if request.client else "unknown"
+
+
+def _session_response(
+    response: Response, user: User, session: UserSession, refresh_token: str | None
+) -> SessionResponse:
+    access_token = create_access_token(user.id, session.id)
+    set_session_cookies(response, access_token, refresh_token, session.expires_at)
+    return SessionResponse(
+        access_token=access_token,
         expires_in=get_settings().access_token_expire_minutes * 60,
+        csrf_token=csrf_token_for(session.id),
+        session_expires_at=session.expires_at,
+        user=UserRead.model_validate(user),
+    )
+
+
+def _sign_in(request: Request, response: Response, db: DbSession, user: User) -> SessionResponse:
+    session, refresh_token = sessions.start_session(
+        db, user, user_agent=request.headers.get("user-agent", ""), ip_address=_client_ip(request)
+    )
+    return _session_response(response, user, session, refresh_token)
+
+
+def _send_verification_email(to: str, full_name: str, user_id: int) -> None:
+    settings = get_settings()
+    token = create_email_verification_token(user_id, to)
+    link = f"{settings.frontend_url}/verify-email?{urlencode({'token': token})}"
+    send_email(
+        to=to,
+        subject="Confirm your CareerPilot email",
+        body=(
+            f"Hi {full_name},\n\nConfirm this is your email address so CareerPilot can send you "
+            f"follow-up reminders:\n\n{link}\n\n"
+            f"The link expires in {settings.email_verification_expire_hours} hours. "
+            "If you didn't create an account, ignore this email.\n"
+        ),
     )
 
 
 @router.post(
     "/register",
-    response_model=Token,
+    response_model=SessionResponse,
     status_code=status.HTTP_201_CREATED,
     responses={409: {"description": "Email already registered"}},
 )
-def register(payload: UserCreate, db: DbSession) -> Token:
-    """Create an account and return a token, so the user is logged in straight away."""
-    return _issue_token(user_service.create_user(db, payload))
+def register(
+    payload: UserCreate, request: Request, response: Response, background: BackgroundTasks, db: DbSession
+) -> SessionResponse:
+    """Create an account and sign in straight away. A confirmation email is sent in the background."""
+    user = user_service.create_user(db, payload)
+    background.add_task(_send_verification_email, user.email, user.full_name, user.id)
+    return _sign_in(request, response, db, user)
 
 
 @router.post(
     "/login",
-    response_model=Token,
+    response_model=SessionResponse,
     responses={
         401: {"description": "Wrong email or password"},
         429: {"description": "Too many failed attempts; see the Retry-After header"},
     },
 )
-def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, db: DbSession) -> Token:
+def login(
+    form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request, response: Response, db: DbSession
+) -> SessionResponse:
     """OAuth2 password flow. The body is a FORM (not JSON) with `username` and `password` fields.
 
     The spec calls the field `username`; we put the email in it. Using the standard
     shape is what makes the "Authorize" button in /docs work.
     """
     email = user_service.normalize_email(form.username)
-    # Behind a proxy this is the real client IP only if uvicorn trusts that proxy
-    # (FORWARDED_ALLOW_IPS); otherwise clients could fake X-Forwarded-For.
-    ip_address = request.client.host if request.client else "unknown"
+    ip_address = _client_ip(request)
 
     # Check BEFORE verifying the password, so a locked-out guesser learns nothing.
     login_throttle.check_allowed(db, email, ip_address)
@@ -72,19 +132,21 @@ def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Reques
         login_throttle.record_failure(db, email, ip_address)
         raise UnauthorizedError("Incorrect email or password")
     login_throttle.clear_failures(db, email)
-    return _issue_token(user)
+    return _sign_in(request, response, db, user)
 
 
 @router.post(
     "/google",
-    response_model=Token,
+    response_model=SessionResponse,
     responses={
         401: {"description": "Invalid Google credential"},
         503: {"description": "Google sign-in not configured or unavailable"},
     },
 )
-def google_login(payload: GoogleLogin, db: DbSession) -> Token:
-    """Exchange a Google ID token (from the "Sign in with Google" button) for our own token.
+def google_login(
+    payload: GoogleLogin, request: Request, response: Response, db: DbSession
+) -> SessionResponse:
+    """Exchange a Google ID token (from the "Sign in with Google" button) for a session.
 
     Works for both sign-up and sign-in: the account is created on first use.
     """
@@ -92,7 +154,64 @@ def google_login(payload: GoogleLogin, db: DbSession) -> Token:
     if not client_id:
         raise ServiceUnavailableError("Google sign-in is not enabled on this server")
     identity = verify_google_id_token(payload.credential, client_id)
-    return _issue_token(user_service.login_with_google(db, identity))
+    return _sign_in(request, response, db, user_service.login_with_google(db, identity))
+
+
+@router.post(
+    "/refresh",
+    response_model=SessionResponse,
+    responses={401: {"description": "The session has ended; sign in again"}},
+)
+def refresh(response: Response, db: DbSession, refresh_token: RefreshCookie = None) -> SessionResponse:
+    """Renew the access token using the refresh cookie (also rotates the refresh token).
+
+    The frontend calls this when the access token is about to expire, and on page load
+    to find out whether the browser is signed in.
+    """
+    try:
+        renewal = sessions.refresh(db, refresh_token)
+    except UnauthorizedError as exc:
+        # Can't use `response` here: raising would discard its headers. Clear the dead cookies.
+        failed = JSONResponse({"detail": exc.detail}, status_code=401, headers=exc.headers)
+        clear_session_cookies(failed)
+        return failed  # type: ignore[return-value]
+    return _session_response(response, renewal.user, renewal.session, renewal.refresh_token)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Sign out this browser")
+def logout(request: Request, response: Response, db: DbSession, refresh_token: RefreshCookie = None) -> None:
+    """Ends the session and clears the cookies. Works even if the access token already expired."""
+    session = sessions.find_by_refresh_token(db, refresh_token)
+    if session is None and (token := request.cookies.get(ACCESS_COOKIE)):
+        claims = decode_access_token(token)
+        session = db.get(UserSession, claims.session_id) if claims else None
+    if session is not None:
+        sessions.revoke(db, session)
+    clear_session_cookies(response)
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="Sign out every device")
+def logout_all(auth: CurrentAuth, response: Response, db: DbSession) -> None:
+    sessions.revoke_all(db, auth.user.id)
+    clear_session_cookies(response)
+
+
+@router.get("/sessions", response_model=list[SessionRead], summary="Devices where you are signed in")
+def list_sessions(auth: CurrentAuth, db: DbSession) -> list[SessionRead]:
+    return [
+        SessionRead.model_validate(session).model_copy(update={"current": session.id == auth.session.id})
+        for session in sessions.list_active(db, auth.user.id)
+    ]
+
+
+@router.delete(
+    "/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Sign out one device"
+)
+def revoke_session(session_id: int, auth: CurrentAuth, db: DbSession) -> None:
+    session = sessions.get_active(db, session_id, auth.user.id)
+    if session is None:
+        raise NotFoundError("Session not found")
+    sessions.revoke(db, session)
 
 
 RESET_REQUESTED_MESSAGE = "If an account exists for that email, we've sent a link to reset the password."
@@ -142,3 +261,44 @@ def reset_password(payload: ResetPasswordRequest, db: DbSession) -> Message:
 @router.get("/me", response_model=UserRead)
 def me(user: CurrentUser) -> User:
     return user
+
+
+@router.patch("/me", response_model=UserRead, summary="Update name, skills or reminder preference")
+def update_me(payload: ProfileUpdate, user: CurrentUser, db: DbSession) -> User:
+    return user_service.update_profile(db, user, payload)
+
+
+@router.post(
+    "/change-password",
+    response_model=UserRead,
+    responses={400: {"description": "Current password is incorrect"}},
+    summary="Change (or, for Google-only accounts, set) the password",
+)
+def change_password(payload: ChangePassword, auth: CurrentAuth, db: DbSession) -> User:
+    """Signs out every OTHER device; this one stays signed in."""
+    return user_service.change_password(db, auth.user, payload, keep_session_id=auth.session.id)
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, summary="Delete the account and all its data")
+def delete_me(payload: DeleteAccount, user: CurrentUser, response: Response, db: DbSession) -> None:
+    user_service.delete_account(db, user, payload)
+    clear_session_cookies(response)
+
+
+@router.post("/verify-email", response_model=Message, summary="Confirm the email address")
+def verify_email(payload: VerifyEmail, db: DbSession) -> Message:
+    user_service.verify_email(db, payload.token)
+    return Message(detail="Thanks! Your email address is confirmed.")
+
+
+@router.post(
+    "/verify-email/resend",
+    response_model=Message,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Send the confirmation email again",
+)
+def resend_verification(user: CurrentUser, background: BackgroundTasks) -> Message:
+    if user.email_verified:
+        raise BadRequestError("Your email address is already confirmed")
+    background.add_task(_send_verification_email, user.email, user.full_name, user.id)
+    return Message(detail=f"We've sent a confirmation link to {user.email}.")

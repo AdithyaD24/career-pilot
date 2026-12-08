@@ -147,31 +147,51 @@ Every status change, whether made by you, by a message or by an undo, goes throu
 ```text
 1. POST /api/v1/auth/login   form: username=<email>&password=...
       → services/users.authenticate(): look up the user, verify the Argon2 hash
-      → core/security.create_access_token(): sign {"sub": user_id, "exp": ...} with SECRET_KEY
-      ← {"access_token": "eyJ...", "token_type": "bearer", "expires_in": 3600}
+      → services/sessions.start_session(): a user_sessions row + a random refresh token
+      → core/security.create_access_token(): sign {"sub": user_id, "sid": session_id, "exp": +15 min}
+      ← Set-Cookie: cp_access=<JWT>   (httpOnly, path=/)
+      ← Set-Cookie: cp_refresh=<random> (httpOnly, path=/api/v1/auth)
+      ← {"access_token": ..., "csrf_token": ..., "session_expires_at": ..., "user": {...}}
 
-2. GET /api/v1/jobs          header: Authorization: Bearer eyJ...
-      → deps.get_current_user(): decode + verify signature and expiry, load the user
-      → services/jobs.list_jobs(db, user.id): WHERE jobs.user_id = :user_id
+2. POST /api/v1/jobs         Cookie: cp_access=...   X-CSRF-Token: <csrf_token>
+      → deps.get_auth(): verify the JWT, check its session is still active,
+        and (for cookie requests that change data) check the CSRF header
+      → services/jobs.create_job(db, user.id, ...)
+
+3. 15 minutes later: POST /api/v1/auth/refresh   Cookie: cp_refresh=...
+      → services/sessions.refresh(): swap the refresh token for a new one (rotation)
+      ← new cookies + a new csrf_token
 ```
 
 Things worth noticing in the code:
 
-- **Authentication vs authorization.** `get_current_user` answers "who are you?"
-  (authentication). Filtering every query by `user_id` in `services/jobs.py` answers "what may
-  you touch?" (authorization). Both are needed. A valid token alone would let any user read
-  any job by guessing ids.
+- **Why cookies, not localStorage.** An httpOnly cookie can't be read by JavaScript, so an XSS
+  bug can't steal the session. The cost: browsers send cookies automatically, even on requests
+  another site triggers (CSRF). Two defences: `SameSite=Lax` cookies, and the `X-CSRF-Token`
+  header, an HMAC of the session id that only our own page receives (`core/security.py`).
+- **Short access token + refresh token.** The access token lives 15 minutes, so a leaked one
+  is useless soon. The refresh token keeps you signed in for days. It is only sent to
+  `/api/v1/auth/*` and is stored *hashed* in `user_sessions`.
+- **Rotation and theft detection.** Each refresh token works once. If an old one comes back,
+  someone copied it, and `sessions.refresh()` revokes the whole session. A 30-second grace
+  period lets two tabs refresh at the same moment.
+- **Real sign-out.** The JWT names its session (`sid`), and `get_auth` checks that the session
+  is active on every request. Signing out, "sign out everywhere", changing or resetting the
+  password, and deleting the account take effect immediately, not when tokens expire.
+- **Two ways in.** Browsers use cookies; API clients and the `/docs` **Authorize** button use
+  `Authorization: Bearer <access_token>`. Bearer requests need no CSRF header, because no
+  browser attaches that header automatically.
+- **Authentication vs authorization.** `get_auth` answers "who are you?". Filtering every
+  query by `user_id` in the services answers "what may you touch?". Both are needed.
 - **Another user's job returns 404, not 403**, so nobody can learn which ids exist.
-- **The token is signed, not encrypted.** Paste one into jwt.io and you can read it. That's
-  fine, because it only contains the user id and expiry. Never put secrets in it.
-- **No server-side sessions.** The server checks the signature and needs no session storage.
-  The trade-off: a token stays valid until it expires. Setting `is_active=False` blocks a user
-  immediately, because `get_current_user` loads the user on every request.
 - **The same error for a wrong email and a wrong password**, plus a dummy hash check for
   unknown emails, so attackers can't find out which emails are registered.
-- **In /docs**, click **Authorize**, log in as `demo@careerpilot.dev` / `demo-password`, and
-  every request you try sends the token automatically. That button exists because of
-  `OAuth2PasswordBearer(tokenUrl=...)` in `deps.py`.
+
+**On the frontend** (`lib/session.ts`, `components/session-provider.tsx`), the access token is
+renewed a minute before it expires. If you were active in the last 10 minutes, this happens
+silently. If not, a "Still there?" dialog asks first; if nobody answers, the session pauses
+until **Continue**. A request that gets a 401 tries one refresh and retries; if the session is
+really over, a dialog asks you to sign in again.
 
 ### Google sign-in and password reset
 
@@ -180,9 +200,10 @@ Things worth noticing in the code:
   (`core/google.py`). We also check `aud` (issued for *our* client ID), `iss` and `exp`. Skip
   the `aud` check and a token Google issued to any other website would log people in here.
 - **Reset tokens are stored hashed** (`models/password_reset.py`), like passwords. The raw
-  token exists only in the email. Each token expires, works once, and using one sets
-  `password_changed_at`. `get_current_user` then rejects any access token issued before that
-  time, so a reset signs out every device.
+  token exists only in the email. Each token expires, works once, and using one revokes every
+  session, so a reset signs out every device.
+- **Email verification links are stateless JWTs** with `typ: "verify_email"`. The `typ` claim
+  stops a verification token from ever being accepted as an access token, and vice versa.
 - **`BackgroundTasks`** (`routes/auth.py`, `forgot_password`): `background.add_task(...)` runs
   *after* the response is sent. The user doesn't wait for the mail server, and the response
   takes the same time whether or not the email exists, which keeps account existence private.

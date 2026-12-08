@@ -36,12 +36,28 @@ export interface User {
   created_at: string;
   has_password: boolean;
   google_linked: boolean;
+  email_verified: boolean;
+  skills: string[];
+  email_reminders: boolean;
 }
 
-export interface Token {
+/** Returned by sign-in and refresh. The tokens are also set as httpOnly cookies. */
+export interface SessionResponse {
   access_token: string;
   token_type: "bearer";
   expires_in: number;
+  csrf_token: string;
+  session_expires_at: string;
+  user: User;
+}
+
+export interface DeviceSession {
+  id: number;
+  user_agent: string;
+  ip_address: string;
+  created_at: string;
+  last_used_at: string;
+  current: boolean;
 }
 
 export type JobInput = Omit<Job, "id" | "match_score" | "created_at" | "updated_at">;

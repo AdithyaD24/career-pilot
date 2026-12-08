@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, false
+from sqlalchemy import JSON, Boolean, DateTime, String, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, utcnow
@@ -22,9 +22,12 @@ class User(Base):
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Google's stable account id (the ID token's "sub"). Emails can change; this can't.
     google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
-    # Access tokens issued before this moment are rejected, so a password reset
-    # signs the user out everywhere (see api/deps.py).
+    # When the password last changed (changing it also ends the user's other sessions).
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The user's own skills, used for each job's match score.
+    skills: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    # Daily email when follow-ups are due.
+    email_reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Deactivate instead of deleting: a disabled user's tokens stop working immediately.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

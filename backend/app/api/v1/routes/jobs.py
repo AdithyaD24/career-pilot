@@ -34,23 +34,24 @@ def list_jobs(
     items, total = job_service.list_jobs(
         db, user.id, status=status_filter, search=search, limit=limit, offset=offset
     )
-    return JobPage(items=[job_service.to_read(job) for job in items], total=total, limit=limit, offset=offset)
+    items_read = [job_service.to_read(job, user.skills) for job in items]
+    return JobPage(items=items_read, total=total, limit=limit, offset=offset)
 
 
 @router.post("", response_model=JobRead, status_code=status.HTTP_201_CREATED)
 def create_job(payload: JobCreate, db: DbSession, user: CurrentUser) -> JobRead:
     # `payload` is already validated: FastAPI returned 422 automatically if it wasn't.
-    return job_service.to_read(job_service.create_job(db, user.id, payload))
+    return job_service.to_read(job_service.create_job(db, user.id, payload), user.skills)
 
 
 @router.get("/{job_id}", response_model=JobRead, responses={404: {"description": "Job not found"}})
 def get_job(job_id: int, db: DbSession, user: CurrentUser) -> JobRead:
-    return job_service.to_read(job_service.get_job(db, user.id, job_id))
+    return job_service.to_read(job_service.get_job(db, user.id, job_id), user.skills)
 
 
 @router.patch("/{job_id}", response_model=JobRead, responses={404: {"description": "Job not found"}})
 def update_job(job_id: int, payload: JobUpdate, db: DbSession, user: CurrentUser) -> JobRead:
-    return job_service.to_read(job_service.update_job(db, user.id, job_id, payload))
+    return job_service.to_read(job_service.update_job(db, user.id, job_id, payload), user.skills)
 
 
 @router.delete(

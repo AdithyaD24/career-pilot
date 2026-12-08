@@ -86,3 +86,33 @@ export const pasteMessageSchema = z.object({
   sender: z.string().trim().max(320)
 });
 export type PasteMessageValues = z.infer<typeof pasteMessageSchema>;
+
+export const profileSchema = z.object({
+  fullName: z.string().trim().min(1, "Enter your name").max(120, "Use at most 120 characters"),
+  skills: z
+    .string()
+    .max(3000)
+    .refine((value) => value.split(",").filter((skill) => skill.trim()).length <= 60, "At most 60 skills")
+    .refine((value) => value.split(",").every((skill) => skill.trim().length <= 50), "Each skill: at most 50 characters"),
+  emailReminders: z.boolean()
+});
+export type ProfileValues = z.infer<typeof profileSchema>;
+
+export const changePasswordSchema = z
+  .object({
+    // Empty for Google-only accounts, which are setting their first password.
+    currentPassword: z.string().max(128),
+    newPassword: newPassword,
+    confirmNewPassword: z.string().min(1, "Confirm your new password")
+  })
+  .refine((values) => values.newPassword === values.confirmNewPassword, {
+    message: "Passwords don't match",
+    path: ["confirmNewPassword"]
+  });
+export type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
+
+export const deleteAccountSchema = z.object({
+  deletePassword: z.string().max(128),
+  confirmText: z.string().refine((value) => value.trim() === "DELETE", "Type DELETE in capitals to confirm")
+});
+export type DeleteAccountValues = z.infer<typeof deleteAccountSchema>;

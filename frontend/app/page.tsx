@@ -2,6 +2,7 @@
 
 import {
   AlertCircle,
+  CalendarClock,
   Compass,
   ExternalLink,
   History,
@@ -9,16 +10,20 @@ import {
   IndianRupee,
   Loader2,
   LogOut,
+  MailWarning,
   MapPin,
+  Pencil,
   Plus,
   Search,
+  Settings,
+  Sparkles,
   Trash2
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { AddJobDialog } from "@/components/add-job-dialog";
+import { JobFormDialog } from "@/components/job-form-dialog";
 import { AutomationCard } from "@/components/pipeline/gmail-card";
 import { JobHistoryDialog } from "@/components/pipeline/job-history-dialog";
 import { describeResult } from "@/components/pipeline/message-result";
@@ -26,6 +31,7 @@ import { PasteMessageDialog } from "@/components/pipeline/paste-message-dialog";
 import { RecentUpdates } from "@/components/pipeline/recent-updates";
 import { type ConfirmChoice, ReviewQueue } from "@/components/pipeline/review-queue";
 import { StageCards, type StageFilter } from "@/components/pipeline/stage-cards";
+import { RequireAuth, useSession } from "@/components/session-provider";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,14 +53,13 @@ import {
   getAnalytics,
   getGmail,
   getJobs,
-  getMe,
   getMessages,
+  resendVerification,
   undoEvent,
   updateStatus
 } from "@/lib/api";
-import { clearToken, getToken } from "@/lib/auth";
 import { JOB_STATUSES, STAGES } from "@/lib/pipeline";
-import type { Analytics, GmailStatus, InboundMessage, Job, JobStatus, User } from "@/lib/types";
+import type { Analytics, GmailStatus, InboundMessage, Job, JobStatus } from "@/lib/types";
 
 function initials(name: string) {
   return name
@@ -81,6 +86,26 @@ function Logo() {
   );
 }
 
+/** A 401 means the session ended: the session dialog already asks the user to sign in. */
+function isSessionError(err: unknown) {
+  return err instanceof ApiError && err.status === 401;
+}
+
+function localToday() {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+/** "Follow up today", "2 days overdue", "in 3 days"; null when there is nothing to show. */
+function followUp(job: Job): { text: string; due: boolean } | null {
+  if (!job.follow_up_on || STAGES[job.status].closed) return null;
+  const [year, month, day] = job.follow_up_on.split("-").map(Number);
+  const days = Math.round((new Date(year!, month! - 1, day!).getTime() - localToday().getTime()) / 86_400_000);
+  if (days < 0) return { text: `Follow-up ${-days} day${days === -1 ? "" : "s"} overdue`, due: true };
+  if (days === 0) return { text: "Follow up today", due: true };
+  return { text: `Follow up in ${days} day${days === 1 ? "" : "s"}`, due: false };
+}
+
 function ctcText(job: Job) {
   if (job.min_ctc === null && job.max_ctc === null) return null;
   if (job.min_ctc === null || job.max_ctc === null || job.min_ctc === job.max_ctc) {
@@ -93,14 +118,17 @@ function JobRow({
   job,
   onStatus,
   onDelete,
-  onHistory
+  onHistory,
+  onEdit
 }: {
   job: Job;
   onStatus: (id: number, status: JobStatus) => void;
   onDelete: (job: Job) => void;
   onHistory: (job: Job) => void;
+  onEdit: (job: Job) => void;
 }) {
   const ctc = ctcText(job);
+  const reminder = followUp(job);
   const details = [
     job.location && (
       <>
@@ -142,6 +170,11 @@ function JobRow({
             ))}
           </p>
         )}
+        {reminder && (
+          <p className={`follow-up ${reminder.due ? "follow-up-due" : ""}`}>
+            <CalendarClock className="size-3.5" /> {reminder.text}
+          </p>
+        )}
         {job.skills.length > 0 && (
           <div className="skill-list">
             {job.skills.slice(0, 5).map((skill) => (
@@ -164,6 +197,14 @@ function JobRow({
             ))}
           </SelectContent>
         </Select>
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={() => onEdit(job)}
+          aria-label={`Edit ${job.role} at ${job.company}`}
+        >
+          <Pencil />
+        </Button>
         <Button
           variant="outline"
           size="icon"
@@ -193,9 +234,16 @@ function JobRow({
   );
 }
 
-export default function Dashboard() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+export default function DashboardPage() {
+  return (
+    <RequireAuth>
+      <Dashboard />
+    </RequireAuth>
+  );
+}
+
+function Dashboard() {
+  const { user, signOut } = useSession();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [suggestions, setSuggestions] = useState<InboundMessage[]>([]);
@@ -206,6 +254,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingJob, setEditingJob] = useState<Job | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Job | null>(null);
   const [historyJob, setHistoryJob] = useState<Job | null>(null);
@@ -215,23 +264,6 @@ export default function Dashboard() {
         .toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })
         .toUpperCase(),
     []
-  );
-
-  const signOut = useCallback(() => {
-    clearToken();
-    router.replace("/login");
-  }, [router]);
-
-  /** If the session expired, send the user to the login page. Returns true when it did. */
-  const redirectIfUnauthorized = useCallback(
-    (err: unknown) => {
-      if (err instanceof ApiError && err.status === 401) {
-        signOut();
-        return true;
-      }
-      return false;
-    },
-    [signOut]
   );
 
   /** Reload everything the automatic pipeline can change. */
@@ -249,29 +281,24 @@ export default function Dashboard() {
   }, []);
 
   const softRefresh = useCallback(() => {
-    refresh().catch((err) => redirectIfUnauthorized(err));
-  }, [refresh, redirectIfUnauthorized]);
+    refresh().catch(() => undefined); // non-critical; a failed session shows its own dialog
+  }, [refresh]);
 
   useEffect(() => {
-    if (!getToken()) {
-      router.replace("/login");
-      return;
-    }
     const loadData = async () => {
       try {
-        const [me] = await Promise.all([getMe(), refresh()]);
-        setUser(me);
+        await refresh();
         setError("");
         setGmail(await getGmail().catch(() => null));
       } catch (err) {
-        if (redirectIfUnauthorized(err)) return;
+        if (isSessionError(err)) return;
         setError("The API is unavailable. Check that the FastAPI service is running.");
       } finally {
         setLoading(false);
       }
     };
     void loadData();
-  }, [router, redirectIfUnauthorized, refresh]);
+  }, [refresh]);
 
   // While Gmail syncs in the background, poll until it's done, then show the results.
   const syncing = gmail?.syncing ?? false;
@@ -298,11 +325,21 @@ export default function Dashboard() {
     );
   }, [filter, jobs, query]);
 
-  const handleCreated = (job: Job) => {
-    setJobs((current) => [job, ...current]);
+  const handleSaved = (job: Job, created: boolean) => {
+    setJobs((current) => (created ? [job, ...current] : current.map((item) => (item.id === job.id ? job : item))));
     softRefresh();
-    toast.success(`Added ${job.role} at ${job.company}`);
+    toast.success(`${created ? "Added" : "Saved"} ${job.role} at ${job.company}`);
   };
+
+  const resend = async () => {
+    try {
+      toast.success((await resendVerification()).detail);
+    } catch (err) {
+      if (!isSessionError(err)) toast.error(err instanceof Error ? err.message : "Could not send the email");
+    }
+  };
+
+  const dueFollowUps = jobs.filter((job) => followUp(job)?.due).length;
 
   const undo = async (eventId: number) => {
     try {
@@ -312,7 +349,7 @@ export default function Dashboard() {
       else setHistoryJob((current) => (current?.id === job.id ? job : current));
       await refresh();
     } catch (err) {
-      if (redirectIfUnauthorized(err)) return;
+      if (isSessionError(err)) return;
       toast.error(err instanceof Error ? err.message : "Could not undo");
     }
   };
@@ -330,7 +367,7 @@ export default function Dashboard() {
     try {
       handleProcessed(await confirmMessage(message.id, choice));
     } catch (err) {
-      if (redirectIfUnauthorized(err)) return;
+      if (isSessionError(err)) return;
       toast.error(err instanceof Error ? err.message : "Could not apply the update");
     }
   };
@@ -340,7 +377,7 @@ export default function Dashboard() {
       await dismissMessage(message.id);
       setSuggestions((current) => current.filter((item) => item.id !== message.id));
     } catch (err) {
-      if (redirectIfUnauthorized(err)) return;
+      if (isSessionError(err)) return;
       toast.error(err instanceof Error ? err.message : "Could not dismiss");
     }
   };
@@ -356,7 +393,7 @@ export default function Dashboard() {
       softRefresh();
       toast.success(`Deleted ${job.role} at ${job.company}`);
     } catch (err) {
-      if (redirectIfUnauthorized(err)) return;
+      if (isSessionError(err)) return;
       setJobs(previous);
       toast.error("The opportunity could not be deleted. Please try again.");
     }
@@ -369,7 +406,7 @@ export default function Dashboard() {
       await updateStatus(id, status);
       softRefresh();
     } catch (err) {
-      if (redirectIfUnauthorized(err)) return;
+      if (isSessionError(err)) return;
       setJobs(previous);
       toast.error("The status could not be updated. Please try again.");
     }
@@ -391,7 +428,12 @@ export default function Dashboard() {
               </div>
             </div>
           )}
-          <Button variant="outline" onClick={signOut}>
+          <Button variant="outline" size="icon" asChild>
+            <Link href="/settings" aria-label="Settings">
+              <Settings />
+            </Link>
+          </Button>
+          <Button variant="outline" onClick={() => void signOut()}>
             <LogOut /> Sign out
           </Button>
         </div>
@@ -414,6 +456,29 @@ export default function Dashboard() {
           </Button>
         </section>
 
+        {user && !user.email_verified && (
+          <Alert className="mb-4">
+            <MailWarning />
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+              <span>Confirm your email address ({user.email}) to get follow-up reminders.</span>
+              <Button size="sm" variant="outline" onClick={() => void resend()}>
+                Resend link
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+        {user && user.skills.length === 0 && jobs.some((job) => job.skills.length > 0) && (
+          <Alert className="mb-4">
+            <Sparkles />
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+              <span>Add your skills to see how well each job matches you.</span>
+              <Button size="sm" variant="outline" asChild>
+                <Link href="/settings">Add skills</Link>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+
         <StageCards
           counts={analytics?.pipeline ?? EMPTY_COUNTS}
           total={analytics?.total ?? 0}
@@ -428,6 +493,11 @@ export default function Dashboard() {
             <span>
               <strong>{analytics.response_rate}%</strong> response rate
             </span>
+            {dueFollowUps > 0 && (
+              <span className="text-[var(--orange)]">
+                <strong className="text-inherit">{dueFollowUps}</strong> follow-up{dueFollowUps === 1 ? "" : "s"} due
+              </span>
+            )}
             {jobs.some((job) => job.match_score !== null) && (
               <span>
                 <strong>{analytics.average_match}%</strong> average match
@@ -490,6 +560,7 @@ export default function Dashboard() {
                   onStatus={handleStatus}
                   onDelete={setPendingDelete}
                   onHistory={setHistoryJob}
+                  onEdit={setEditingJob}
                 />
               ))}
             </div>
@@ -502,7 +573,13 @@ export default function Dashboard() {
         </section>
       </div>
 
-      <AddJobDialog open={dialogOpen} onOpenChange={setDialogOpen} onCreated={handleCreated} />
+      <JobFormDialog open={dialogOpen} onOpenChange={setDialogOpen} onSaved={handleSaved} />
+      <JobFormDialog
+        open={editingJob !== null}
+        onOpenChange={(open) => !open && setEditingJob(null)}
+        job={editingJob}
+        onSaved={handleSaved}
+      />
       <PasteMessageDialog
         open={pasteOpen}
         onOpenChange={setPasteOpen}

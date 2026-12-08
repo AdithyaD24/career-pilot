@@ -11,16 +11,28 @@ from app.schemas.inbox import (
 )
 from app.schemas.job import JobCreate, JobPage, JobRead, JobUpdate
 from app.schemas.user import (
+    ChangePassword,
+    DeleteAccount,
     ForgotPasswordRequest,
     GoogleLogin,
     Message,
+    ProfileUpdate,
     ResetPasswordRequest,
+    SessionRead,
+    SessionResponse,
     Token,
     UserCreate,
     UserRead,
+    VerifyEmail,
 )
 
 __all__ = [
+    "VerifyEmail",
+    "SessionResponse",
+    "SessionRead",
+    "ProfileUpdate",
+    "DeleteAccount",
+    "ChangePassword",
     "Analytics",
     "ConfirmSuggestion",
     "GmailConnect",

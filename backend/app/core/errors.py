@@ -50,6 +50,12 @@ class UnauthorizedError(AppError):
     headers = {"WWW-Authenticate": "Bearer"}
 
 
+class ForbiddenError(AppError):
+    """Authenticated, but not allowed (e.g. a cookie request without its CSRF token)."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+
+
 class TooManyRequestsError(AppError):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
 

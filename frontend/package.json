@@ -1,12 +1,13 @@
 {
   "name": "career-pilot-web",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "tsc --noEmit"
+    "lint": "next typegen && tsc --noEmit",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.12",
@@ -15,7 +16,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.88.0",
-    "next": "16.2.11",
+    "next": "16.5.1",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.8.3",
     "react": "19.2.0",
@@ -28,13 +29,15 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "22.10.5",
     "@types/react": "19.1.12",
     "@types/react-dom": "19.1.9",
     "typescript": "5.7.2"
   },
   "overrides": {
-    "postcss": "8.5.10",
-    "sharp": "0.35.0"
+    "postcss": "^8.5.34",
+    "nanoid": "^3.3.20",
+    "source-map-js": "^1.3.0"
   }
 }

@@ -10,6 +10,7 @@ from app.models.activity import (
 from app.models.job import Job, JobStatus, WorkMode
 from app.models.login_attempt import LoginAttempt
 from app.models.password_reset import PasswordResetToken
+from app.models.session import UserSession
 from app.models.user import User
 
 __all__ = [
@@ -24,5 +25,6 @@ __all__ = [
     "MessageSource",
     "PasswordResetToken",
     "User",
+    "UserSession",
     "WorkMode",
 ]

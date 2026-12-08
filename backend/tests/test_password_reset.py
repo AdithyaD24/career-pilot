@@ -1,7 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
@@ -20,9 +19,14 @@ NEW_PASSWORD = "brand-new-password-42"
 
 @pytest.fixture
 def outbox(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
-    """Capture emails instead of sending them."""
+    """Capture password reset emails instead of sending them (sign-up confirmations are skipped)."""
     sent: list[dict] = []
-    monkeypatch.setattr(auth_routes, "send_email", lambda **email: sent.append(email))
+
+    def capture(**email: str) -> None:
+        if "reset" in email["subject"].lower():
+            sent.append(email)
+
+    monkeypatch.setattr(auth_routes, "send_email", capture)
     return sent
 
 
@@ -80,17 +84,8 @@ def test_expired_and_bogus_tokens_are_rejected(client: TestClient, outbox: list[
 
 
 def test_reset_signs_out_existing_sessions(client: TestClient, outbox: list[dict]):
-    register(client, "old@example.com")
-    old_session = jwt.encode(
-        {
-            "sub": "1",
-            "iat": datetime.now(UTC) - timedelta(minutes=5),
-            "exp": datetime.now(UTC) + timedelta(hours=1),
-        },
-        get_settings().secret_key.get_secret_value(),
-        algorithm="HS256",
-    )
-    headers = {"Authorization": f"Bearer {old_session}"}
+    headers = register(client, "old@example.com")  # a session on some device
+    client.cookies.clear()
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
 
     client.post(FORGOT, json={"email": "old@example.com"})

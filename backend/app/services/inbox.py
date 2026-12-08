@@ -8,13 +8,14 @@ message ─► classify (AI + rules) ─► match one of the user's jobs
     └─ anything uncertain ..................... suggestion for the user to confirm
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import BadRequestError, NotFoundError
+from app.core.errors import BadRequestError, NotFoundError, TooManyRequestsError
+from app.db.base import utcnow
 from app.models import (
     EventSource,
     InboundMessage,
@@ -52,6 +53,24 @@ def _new_job(
     db.add(job)
     change_status(db, job, status, EventSource.message, message_id=msg.id)
     return job
+
+
+def check_paste_allowed(db: Session, user_id: int) -> None:
+    """Each pasted message may run the AI model for seconds, so cap how many a user sends per hour."""
+    limit = get_settings().paste_max_per_hour
+    recent = db.scalar(
+        select(func.count())
+        .select_from(InboundMessage)
+        .where(
+            InboundMessage.user_id == user_id,
+            InboundMessage.source == MessageSource.paste,
+            InboundMessage.created_at >= utcnow() - timedelta(hours=1),
+        )
+    )
+    if (recent or 0) >= limit:
+        raise TooManyRequestsError(
+            f"You can paste up to {limit} messages per hour. Please try again later.", retry_after=600
+        )
 
 
 def find_message(db: Session, user_id: int, source: MessageSource, external_id: str) -> InboundMessage | None:

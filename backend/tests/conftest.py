@@ -18,6 +18,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import DEFAULT_CANDIDATE_SKILLS
 from app.db.base import Base
 from app.db.session import enable_sqlite_foreign_keys, get_db
 from app.main import app
@@ -59,6 +60,9 @@ def register(client: TestClient, email: str = "dev@example.com") -> dict[str, st
 def auth_client(client: TestClient) -> TestClient:
     """A client that is logged in: every request carries a valid Bearer token."""
     client.headers.update(register(client))
+    # Match scores use the user's own skills; give the test user the default profile.
+    response = client.patch("/api/v1/auth/me", json={"skills": DEFAULT_CANDIDATE_SKILLS})
+    assert response.status_code == 200, response.text
     return client
 
 

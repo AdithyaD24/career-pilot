@@ -4,17 +4,16 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Loader2, LogIn } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 
 import { AuthShell } from "@/components/auth/auth-shell";
 import { GoogleButton } from "@/components/auth/google-button";
 import { PasswordField, TextField } from "@/components/form-fields";
+import { useRedirectIfSignedIn, useSession } from "@/components/session-provider";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
 import { login } from "@/lib/api";
-import { getToken, setToken } from "@/lib/auth";
 import { loginSchema, type LoginValues } from "@/lib/validation";
 
 export default function LoginPage() {
@@ -24,14 +23,12 @@ export default function LoginPage() {
     defaultValues: { email: "", password: "" }
   });
 
-  useEffect(() => {
-    if (getToken()) router.replace("/");
-  }, [router]);
+  const { signIn } = useSession();
+  useRedirectIfSignedIn();
 
   const onSubmit = async (values: LoginValues) => {
     try {
-      const token = await login(values.email, values.password);
-      setToken(token.access_token);
+      signIn(await login(values.email, values.password));
       router.replace("/");
     } catch (error) {
       // "root" errors belong to the whole form, not one field.

@@ -1,4 +1,4 @@
-"""Background worker: syncs every connected Gmail account on a schedule.
+"""Background worker: syncs Gmail accounts and sends follow-up reminders on a schedule.
 
 Run it next to the API:  python -m app.worker
 (docker compose runs it as the `worker` service.)
@@ -14,7 +14,7 @@ import threading
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal
-from app.services import gmail
+from app.services import gmail, reminders
 
 logger = logging.getLogger("app.worker")
 
@@ -29,7 +29,7 @@ def main() -> None:
     if not gmail.is_configured():
         logger.warning("GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET not set: Gmail sync is off")
     interval = settings.gmail_sync_interval_minutes * 60
-    logger.info("Worker started: Gmail sync every %s minutes", settings.gmail_sync_interval_minutes)
+    logger.info("Worker started: runs every %s minutes", settings.gmail_sync_interval_minutes)
     while not stop.is_set():
         if gmail.is_configured():
             try:
@@ -37,6 +37,13 @@ def main() -> None:
                 logger.info("Gmail sync done: %s new messages", processed)
             except Exception:
                 logger.exception("Gmail sync round failed")  # keep the worker alive
+        if settings.follow_up_reminders_enabled:
+            try:
+                sent = reminders.send_due_reminders(SessionLocal)
+                if sent:
+                    logger.info("Sent %s follow-up reminder emails", sent)
+            except Exception:
+                logger.exception("Follow-up reminder round failed")
         stop.wait(interval)
     logger.info("Worker stopped")
 

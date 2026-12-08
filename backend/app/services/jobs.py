@@ -11,7 +11,6 @@ authorization rule: a user can only ever see or change their own jobs.
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import NotFoundError, ValidationFailedError
 from app.models import EventSource, Job, JobStatus
 from app.schemas import Analytics, JobCreate, JobRead, JobUpdate
@@ -20,9 +19,12 @@ from app.services.matching import calculate_match
 from app.services.pipeline import ACTIVE_STATUSES
 
 
-def to_read(job: Job) -> JobRead:
-    """Convert an ORM row into the API response, adding the computed match score."""
-    score = calculate_match(job.skills, get_settings().candidate_skills) if job.skills else None
+def to_read(job: Job, user_skills: list[str]) -> JobRead:
+    """Convert an ORM row into the API response, adding the match score against the user's skills.
+
+    No score when either side lists no skills: "0% match" would be misleading.
+    """
+    score = calculate_match(job.skills, user_skills) if job.skills and user_skills else None
     fields = {name: getattr(job, name) for name in JobRead.model_fields if name != "match_score"}
     return JobRead(**fields, match_score=score)
 
@@ -102,15 +104,14 @@ def delete_job(db: Session, user_id: int, job_id: int) -> None:
     db.commit()
 
 
-def build_analytics(db: Session, user_id: int) -> Analytics:
+def build_analytics(db: Session, user_id: int, user_skills: list[str]) -> Analytics:
     # Let the database do the counting instead of loading every row.
     mine = Job.user_id == user_id
     counts = dict(db.execute(select(Job.status, func.count()).where(mine).group_by(Job.status)).all())
-    candidate_skills = get_settings().candidate_skills
     scores = [
-        calculate_match(skills, candidate_skills)
+        calculate_match(skills, user_skills)
         for skills in db.scalars(select(Job.skills).where(mine))
-        if skills  # jobs without listed skills have no match score
+        if skills and user_skills  # no score without skills on both sides
     ]
     pipeline = {status: counts.get(status, 0) for status in JobStatus}
     applied_total = sum(pipeline.values()) - pipeline[JobStatus.saved]

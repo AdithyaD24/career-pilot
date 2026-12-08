@@ -28,6 +28,7 @@ router = APIRouter(tags=["automation"])
     summary="Paste a recruiter email or message; the pipeline updates itself",
 )
 def paste_message(payload: PasteMessage, db: DbSession, user: CurrentUser) -> InboundMessageRead:
+    inbox.check_paste_allowed(db, user.id)
     message = MessageInput(body=payload.body, subject=payload.subject, sender=payload.sender)
     msg = inbox.process_message(db, user.id, message, source=MessageSource.paste)
     return inbox.message_to_read(db, msg)
@@ -68,4 +69,4 @@ def job_history(job_id: int, db: DbSession, user: CurrentUser) -> list[JobEventR
 @router.post("/events/{event_id}/undo", response_model=UndoResult, summary="Undo the latest change of a job")
 def undo(event_id: int, db: DbSession, user: CurrentUser) -> UndoResult:
     job = inbox.undo_event(db, user.id, event_id)
-    return UndoResult(job=to_read(job) if job else None)
+    return UndoResult(job=to_read(job, user.skills) if job else None)

@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "CareerPilot API"
-    app_version: str = "2.0.0"
+    app_version: str = "2.1.0"
     environment: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
@@ -50,13 +50,25 @@ class Settings(BaseSettings):
     # `NoDecode` lets us accept a plain comma-separated string such as
     # CORS_ORIGINS=http://a.com,http://b.com instead of a JSON list.
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    # Skills given to the demo account. Real users set their own on the Settings page.
     candidate_skills: Annotated[list[str], NoDecode] = DEFAULT_CANDIDATE_SKILLS
 
     # JWT signing key. Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"
     # SecretStr keeps it out of logs and reprs; read it with .get_secret_value().
     secret_key: SecretStr = SecretStr(DEV_SECRET_KEY)
     jwt_algorithm: Literal["HS256"] = "HS256"
-    access_token_expire_minutes: int = 60
+    # Sessions. The access token is short-lived; the browser renews it with the refresh
+    # token (an httpOnly cookie) while the session is alive. See app/services/sessions.py.
+    access_token_expire_minutes: int = 15
+    # A session ends after this many days without use...
+    refresh_token_idle_days: int = 7
+    # ...and after this many days in total, however active (then the user signs in again).
+    session_max_days: int = 30
+    # Cookies: Secure (HTTPS only) defaults to on in production. COOKIE_DOMAIN is only
+    # needed when the API and the site are on different subdomains (e.g. ".example.com").
+    cookie_secure: bool | None = None
+    cookie_samesite: Literal["lax", "strict"] = "lax"
+    cookie_domain: str | None = None
 
     # Public URL of the frontend; used to build links in emails (password reset).
     frontend_url: str = "http://localhost:3000"
@@ -69,6 +81,7 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr | None = None
 
     password_reset_expire_minutes: int = 30
+    email_verification_expire_hours: int = 48
 
     # --- Automatic pipeline -------------------------------------------------
     # Open-source model served by Ollama (https://ollama.com), e.g. http://localhost:11434.
@@ -82,6 +95,10 @@ class Settings(BaseSettings):
     gmail_sync_interval_minutes: int = 15
     gmail_initial_lookback_days: int = 30
     gmail_max_messages_per_sync: int = 50
+    # Pasted messages per user per hour (each can take seconds of AI time).
+    paste_max_per_hour: int = 30
+    # The worker emails a daily digest of follow-ups that are due (verified emails only).
+    follow_up_reminders_enabled: bool = True
     # Encrypts stored Gmail refresh tokens. Derived from SECRET_KEY when empty; set it
     # separately if you may rotate SECRET_KEY (rotating either needs Gmail reconnects).
     token_encryption_key: SecretStr | None = None
@@ -122,6 +139,12 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + value.removeprefix(prefix)
         return value
 
+    @field_validator("cookie_secure", "cookie_domain", mode="before")
+    @classmethod
+    def empty_means_unset(cls, value: object) -> object:
+        # docker compose passes unset variables as "": treat that as "use the default".
+        return None if value == "" else value
+
     @field_validator("ollama_url")
     @classmethod
     def empty_ollama_url_means_disabled(cls, value: str | None) -> str | None:
@@ -150,6 +173,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.cookie_secure if self.cookie_secure is not None else self.is_production
 
     @property
     def show_docs(self) -> bool:

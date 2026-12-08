@@ -11,10 +11,11 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import BadRequestError, ConflictError, UnauthorizedError
 from app.core.google import GoogleIdentity
-from app.core.security import hash_password, verify_password
+from app.core.security import decode_email_verification_token, hash_password, verify_password
 from app.db.base import as_utc, utcnow
 from app.models import PasswordResetToken, User
-from app.schemas import UserCreate
+from app.schemas import ChangePassword, DeleteAccount, ProfileUpdate, UserCreate
+from app.services import gmail, sessions
 
 RESET_EMAIL_COOLDOWN = timedelta(minutes=1)
 
@@ -89,6 +90,7 @@ def login_with_google(db: Session, identity: GoogleIdentity) -> User:
         elif not user.email_verified:
             user.hashed_password = None
             user.password_changed_at = utcnow()
+            sessions.revoke_all(db, user.id)  # sign out whoever set that password
         user.google_sub = identity.sub
         user.email_verified = True
         try:
@@ -162,7 +164,8 @@ def reset_password(db: Session, raw_token: str, new_password: str) -> User:
         raise BadRequestError("This reset link is invalid or has expired. Please request a new one.")
 
     user.hashed_password = hash_password(new_password)
-    user.password_changed_at = now  # signs out every existing session (see api/deps.py)
+    user.password_changed_at = now
+    sessions.revoke_all(db, user.id)  # sign out every device: whoever knew the old password is out
     user.email_verified = True  # they received the link, so they own the address
     # Burn this token and any other outstanding ones for the user.
     db.execute(
@@ -172,3 +175,45 @@ def reset_password(db: Session, raw_token: str, new_password: str) -> User:
     )
     db.commit()
     return user
+
+
+def update_profile(db: Session, user: User, payload: ProfileUpdate) -> User:
+    for field, value in payload.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(user, field, value)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def change_password(db: Session, user: User, payload: ChangePassword, *, keep_session_id: int) -> User:
+    """Set a new password. Requires the current one if there is one. Signs out the user's other sessions."""
+    if user.has_password and not verify_password(payload.current_password or "", user.hashed_password):
+        raise BadRequestError("Your current password is incorrect")
+    user.hashed_password = hash_password(payload.new_password)
+    user.password_changed_at = utcnow()
+    db.commit()
+    sessions.revoke_all(db, user.id, except_session_id=keep_session_id)
+    db.refresh(user)
+    return user
+
+
+def verify_email(db: Session, raw_token: str) -> User:
+    decoded = decode_email_verification_token(raw_token)
+    user = db.get(User, decoded[0]) if decoded else None
+    # The link names the address it was sent to: after an email change, old links stop working.
+    if decoded is None or user is None or user.email != decoded[1]:
+        raise BadRequestError("This verification link is invalid or has expired. Request a new one.")
+    if not user.email_verified:
+        user.email_verified = True
+        db.commit()
+    return user
+
+
+def delete_account(db: Session, user: User, payload: DeleteAccount) -> None:
+    """Delete the user and everything they own (jobs, messages, sessions; Gmail access is revoked)."""
+    if user.has_password and not verify_password(payload.password or "", user.hashed_password):
+        raise BadRequestError("Your password is incorrect")
+    gmail.disconnect(db, user.id)  # tell Google too, not just forget the token
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    db.delete(user)  # jobs, messages, events and sessions go with it (ON DELETE CASCADE)
+    db.commit()
