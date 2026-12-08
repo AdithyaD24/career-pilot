@@ -15,7 +15,7 @@ from app.core.security import decode_email_verification_token, hash_password, ve
 from app.db.base import as_utc, utcnow
 from app.models import PasswordResetToken, User
 from app.schemas import ChangePassword, DeleteAccount, ProfileUpdate, UserCreate
-from app.services import gmail, sessions
+from app.services import mail, sessions
 
 RESET_EMAIL_COOLDOWN = timedelta(minutes=1)
 
@@ -35,6 +35,7 @@ def create_user(db: Session, payload: UserCreate) -> User:
         email=normalize_email(payload.email),
         full_name=payload.full_name,
         hashed_password=hash_password(payload.password),
+        timezone=payload.timezone,
     )
     db.add(user)
     try:
@@ -210,10 +211,10 @@ def verify_email(db: Session, raw_token: str) -> User:
 
 
 def delete_account(db: Session, user: User, payload: DeleteAccount) -> None:
-    """Delete the user and everything they own (jobs, messages, sessions; Gmail access is revoked)."""
+    """Delete the user and everything they own (jobs, messages, sessions; mailbox access is revoked)."""
     if user.has_password and not verify_password(payload.password or "", user.hashed_password):
         raise BadRequestError("Your password is incorrect")
-    gmail.disconnect(db, user.id)  # tell Google too, not just forget the token
+    mail.disconnect_all(db, user.id)  # revoke at the provider too, not just forget the token
     db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
     db.delete(user)  # jobs, messages, events and sessions go with it (ON DELETE CASCADE)
     db.commit()

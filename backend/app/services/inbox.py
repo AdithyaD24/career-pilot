@@ -119,7 +119,7 @@ def process_message(
     db.add(msg)
 
     if not result.is_job_related or result.status is None:
-        if source == MessageSource.gmail:
+        if source != MessageSource.paste:
             # Keep only the id (so it's skipped next time), not the content of unrelated personal mail.
             msg.sender = msg.subject = msg.snippet = ""
         db.commit()

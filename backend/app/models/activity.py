@@ -7,15 +7,25 @@ the user a history per job and makes automatic changes reversible ("undo").
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Enum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, utcnow
 from app.models.job import Job, JobStatus
 
 
+class MailProvider(StrEnum):
+    """Where synced emails come from."""
+
+    gmail = "gmail"  # Google OAuth, Gmail API
+    outlook = "outlook"  # Microsoft OAuth, Microsoft Graph (Outlook.com, Hotmail, Microsoft 365)
+    imap = "imap"  # any other provider, with an app password (Yahoo, iCloud, Zoho, ...)
+
+
 class MessageSource(StrEnum):
     gmail = "gmail"
+    outlook = "outlook"
+    imap = "imap"
     paste = "paste"
 
 
@@ -33,6 +43,7 @@ class EventSource(StrEnum):
     manual = "manual"
     message = "message"  # automatic, from an inbound message
     undo = "undo"
+    imported = "import"  # added from a CSV file
 
 
 def _str_enum(enum: type[StrEnum], length: int = 20) -> Enum:
@@ -48,7 +59,7 @@ class InboundMessage(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     source: Mapped[MessageSource] = mapped_column(_str_enum(MessageSource))
-    # Gmail message id, so a sync never processes the same email twice. Null for pasted text.
+    # The provider's message id, so a sync never processes the same email twice. Null for pasted text.
     external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sender: Mapped[str] = mapped_column(String(320), default="")
     subject: Mapped[str] = mapped_column(String(500), default="")
@@ -86,15 +97,23 @@ class JobEvent(Base):
     job: Mapped[Job] = relationship()
 
 
-class GmailConnection(Base):
-    """A user's Gmail read-only authorization. The refresh token is encrypted at rest."""
+class MailConnection(Base):
+    """A user's read-only access to one mailbox. The secret is encrypted at rest.
 
-    __tablename__ = "gmail_connections"
+    One connection per provider per user. The secret is an OAuth refresh token for
+    Gmail and Outlook, or the app password for IMAP.
+    """
+
+    __tablename__ = "mail_connections"
+    __table_args__ = (UniqueConstraint("user_id", "provider"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
-    google_email: Mapped[str] = mapped_column(String(320))
-    encrypted_refresh_token: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[MailProvider] = mapped_column(_str_enum(MailProvider))
+    account_email: Mapped[str] = mapped_column(String(320))
+    encrypted_secret: Mapped[str] = mapped_column(Text)
+    # Provider details that aren't secret. IMAP: {"host", "port", "username"}.
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str] = mapped_column(String(500), default="")
     # Set while a sync runs, so two syncs (button + worker) do not overlap.

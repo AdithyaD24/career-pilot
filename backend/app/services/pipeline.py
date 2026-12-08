@@ -36,3 +36,17 @@ def is_automatic_move_allowed(current: JobStatus, new: JobStatus) -> bool:
     if new == JobStatus.accepted:
         return current == JobStatus.offer
     return STAGE_RANK[new] > STAGE_RANK[current]
+
+
+# How each stage is written for people (CSV export, emails). Mirrors frontend/lib/pipeline.ts.
+STAGE_LABELS = {
+    JobStatus.saved: "Saved",
+    JobStatus.applied: "Applied",
+    JobStatus.in_review: "In review",
+    JobStatus.assessment: "Assessment",
+    JobStatus.interview: "Interview",
+    JobStatus.offer: "Offer",
+    JobStatus.accepted: "Accepted",
+    JobStatus.rejected: "Rejected",
+    JobStatus.withdrawn: "Withdrawn",
+}

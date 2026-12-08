@@ -6,6 +6,7 @@ access token with POST /auth/refresh. The JSON body also carries the access toke
 so API clients and the /docs "Authorize" button can use `Authorization: Bearer`.
 """
 
+from datetime import timedelta
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -40,10 +41,13 @@ from app.schemas import (
     UserRead,
     VerifyEmail,
 )
-from app.services import login_throttle, sessions
+from app.services import login_throttle, rate_limit, sessions
 from app.services import users as user_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Confirmation emails per account: one a minute, five a day (stops using us to flood an inbox).
+RESEND_LIMITS = [rate_limit.Limit(1, timedelta(minutes=1)), rate_limit.Limit(5, timedelta(days=1))]
 
 RefreshCookie = Annotated[str | None, Cookie(alias=REFRESH_COOKIE)]
 
@@ -101,7 +105,14 @@ def register(
     payload: UserCreate, request: Request, response: Response, background: BackgroundTasks, db: DbSession
 ) -> SessionResponse:
     """Create an account and sign in straight away. A confirmation email is sent in the background."""
+    rate_limit.hit(
+        db,
+        f"signup:{_client_ip(request)}",
+        rate_limit.Limit(get_settings().signup_max_per_ip_per_hour, timedelta(hours=1)),
+        "Too many accounts were created from your network. Please try again later.",
+    )
     user = user_service.create_user(db, payload)
+    rate_limit.record(db, f"verify-email:{user.id}")
     background.add_task(_send_verification_email, user.email, user.full_name, user.id)
     return _sign_in(request, response, db, user)
 
@@ -297,8 +308,12 @@ def verify_email(payload: VerifyEmail, db: DbSession) -> Message:
     status_code=status.HTTP_202_ACCEPTED,
     summary="Send the confirmation email again",
 )
-def resend_verification(user: CurrentUser, background: BackgroundTasks) -> Message:
+def resend_verification(user: CurrentUser, db: DbSession, background: BackgroundTasks) -> Message:
     if user.email_verified:
         raise BadRequestError("Your email address is already confirmed")
+    # The sign-up email counts too: it was sent moments ago, so "resend" right away is blocked.
+    rate_limit.hit(
+        db, f"verify-email:{user.id}", RESEND_LIMITS, "Please wait a minute before asking for another email."
+    )
     background.add_task(_send_verification_email, user.email, user.full_name, user.id)
     return Message(detail=f"We've sent a confirmation link to {user.email}.")

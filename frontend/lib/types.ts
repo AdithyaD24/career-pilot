@@ -39,6 +39,8 @@ export interface User {
   email_verified: boolean;
   skills: string[];
   email_reminders: boolean;
+  /** IANA timezone; null until the browser reports it. */
+  timezone: string | null;
 }
 
 /** Returned by sign-in and refresh. The tokens are also set as httpOnly cookies. */
@@ -93,7 +95,7 @@ export type MessageOutcome =
 /** An email or pasted message the backend classified. */
 export interface InboundMessage {
   id: number;
-  source: "gmail" | "paste";
+  source: MessageSource;
   sender: string;
   subject: string;
   snippet: string;
@@ -122,7 +124,7 @@ export interface JobEvent {
   job_id: number;
   from_status: JobStatus | null;
   to_status: JobStatus;
-  source: "manual" | "message" | "undo";
+  source: "manual" | "message" | "undo" | "import";
   message_id: number | null;
   message_subject: string | null;
   undone: boolean;
@@ -130,14 +132,64 @@ export interface JobEvent {
   created_at: string;
 }
 
-export interface GmailStatus {
+export type MailProvider = "gmail" | "outlook" | "imap";
+export type MessageSource = MailProvider | "paste";
+
+export interface MailboxStatus {
+  provider: MailProvider;
+  label: string;
+  /** Configured on this server. */
   available: boolean;
   connected: boolean;
-  google_email: string | null;
+  account_email: string | null;
+  host: string | null;
   last_synced_at: string | null;
   last_error: string;
   messages_processed: number;
   syncing: boolean;
+}
+
+export interface IntegrationsStatus {
+  mailboxes: MailboxStatus[];
   ai_enabled: boolean;
   ai_model: string | null;
+}
+
+export interface WeekActivity {
+  week_start: string;
+  applied: number;
+  responses: number;
+  interviews: number;
+  offers: number;
+  rejections: number;
+}
+
+export interface Timeline {
+  timezone: string;
+  weeks: WeekActivity[];
+}
+
+export interface ImportResult {
+  dry_run: boolean;
+  total_rows: number;
+  ready: number;
+  created: number;
+  duplicates: number;
+  invalid: number;
+  errors: { row: number; message: string }[];
+  unknown_columns: string[];
+  preview: { company: string; role: string; status: JobStatus }[];
+}
+
+export interface JobDraft {
+  source_url: string;
+  company: string;
+  role: string;
+  location: string;
+  work_mode: WorkMode | null;
+  min_ctc: number | null;
+  max_ctc: number | null;
+  skills: string[];
+  found: string[];
+  source: string;
 }

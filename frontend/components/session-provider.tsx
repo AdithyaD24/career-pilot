@@ -1,6 +1,7 @@
 "use client";
 
-import { Clock, Loader2, LogIn, LogOut } from "lucide-react";
+import { Clock, Loader2, LogIn, LogOut, WifiOff } from "lucide-react";
+import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -13,11 +14,13 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
-import { logout } from "@/lib/api";
+import { logout, OFFLINE_MESSAGE } from "@/lib/api";
 import {
   applySession,
   markAnonymous,
   markExpired,
+  markLoading,
+  markOffline,
   refreshSession,
   type SessionState,
   sessionStore,
@@ -44,6 +47,27 @@ export function useSession() {
   return value;
 }
 
+/** Retry waits on page load when the API doesn't answer, before showing "can't connect". */
+const LOAD_RETRY_DELAYS_MS = [1_000, 3_000];
+
+/** On page load: are we signed in? (The cookies are httpOnly, so ask the API.) */
+async function checkSession() {
+  for (let attempt = 0; ; attempt++) {
+    const result = await refreshSession();
+    if (result === "renewed") return;
+    if (result === "ended") {
+      markAnonymous();
+      return;
+    }
+    const delay = LOAD_RETRY_DELAYS_MS[attempt];
+    if (delay === undefined) {
+      markOffline(); // keep the sign-in hint: the session is probably fine
+      return;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, delay));
+  }
+}
+
 /** Redirects to /login when nobody is signed in; renders nothing until the session is known. */
 export function RequireAuth({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
@@ -51,6 +75,27 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (status === "anonymous") router.replace("/login");
   }, [status, router]);
+  if (status === "offline") {
+    return (
+      <div className="grid min-h-screen place-items-center p-6">
+        <div className="grid max-w-sm justify-items-center gap-3 text-center">
+          <WifiOff className="size-6 text-muted-foreground" aria-hidden />
+          <p className="font-semibold">Couldn&apos;t reach CareerPilot</p>
+          <p className="text-sm text-muted-foreground">
+            Check your connection. You&apos;re still signed in; nothing was lost.
+          </p>
+          <Button
+            onClick={() => {
+              markLoading();
+              void checkSession();
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
   if (status === "loading" || status === "anonymous") {
     return (
       <div className="grid min-h-screen place-items-center text-muted-foreground">
@@ -92,9 +137,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       markAnonymous();
       return;
     }
-    void refreshSession().then((alive) => {
-      if (!alive) markAnonymous();
-    });
+    void checkSession();
   }, []);
 
   // Remember when the user last did something.
@@ -116,7 +159,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const renewAt = accessExpiresAt - Math.min(RENEW_BEFORE_MS, (accessLifetime ?? 0) / 2);
     const timer = window.setTimeout(async () => {
       if (Date.now() - lastActivity.current < IDLE_AFTER_MS) {
-        if (!(await refreshSession())) markExpired();
+        // Offline: leave it; the next request (or the prompt at expiry) tries again.
+        if ((await refreshSession()) === "ended") markExpired();
       } else {
         setNow(Date.now()); // start the countdown from the right time
         setPrompt("idle");
@@ -158,14 +202,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const continueSession = async () => {
     setBusy(true);
-    const alive = await refreshSession();
+    const result = await refreshSession();
     setBusy(false);
-    if (alive) {
+    if (result === "renewed") {
       lastActivity.current = Date.now();
       setPrompt(null);
-    } else {
+    } else if (result === "ended") {
       markExpired();
       setPrompt("ended");
+    } else {
+      toast.error(OFFLINE_MESSAGE);
     }
   };
 

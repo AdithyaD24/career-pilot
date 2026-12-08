@@ -28,6 +28,9 @@ class User(Base):
     skills: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     # Daily email when follow-ups are due.
     email_reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # IANA timezone such as "Asia/Kolkata", for "today" in reminders and weekly charts.
+    # Null until the browser reports it (the frontend sets it on first sign-in); UTC meanwhile.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Deactivate instead of deleting: a disabled user's tokens stop working immediately.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

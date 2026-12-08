@@ -12,7 +12,8 @@ import type { Job, JobEvent } from "@/lib/types";
 const SOURCE_TEXT: Record<JobEvent["source"], string> = {
   manual: "Changed by you",
   message: "From a message",
-  undo: "Undone"
+  undo: "Undone",
+  import: "Imported from CSV"
 };
 
 /** Timeline of a job's stage changes, newest first. */

@@ -11,7 +11,16 @@
 import { API_BASE } from "./config";
 import type { SessionResponse, User } from "./types";
 
-export type SessionStatus = "loading" | "authenticated" | "anonymous" | "expired";
+export type SessionStatus = "loading" | "authenticated" | "anonymous" | "expired" | "offline";
+
+/**
+ * What a refresh attempt found:
+ *   renewed: the session is alive (new access token),
+ *   ended:   the API said the session is over (sign in again),
+ *   offline: no answer (network down, server error, page navigating away). The session
+ *            may well be fine, so never sign the user out for this.
+ */
+export type RefreshResult = "renewed" | "ended" | "offline";
 
 export interface SessionState {
   status: SessionStatus;
@@ -86,6 +95,16 @@ export function markAnonymous({ broadcast = false } = {}) {
   if (broadcast) channel?.postMessage("signed-out");
 }
 
+/** Checking the session again (after "Try again"). */
+export function markLoading() {
+  setState({ status: "loading" });
+}
+
+/** On page load the API couldn't be reached: we don't know yet whether the user is signed in. */
+export function markOffline() {
+  setState({ status: "offline" });
+}
+
 /** The session ended while the page was open: the UI asks the user to sign in again. */
 export function markExpired() {
   window.localStorage.removeItem(HINT_KEY);
@@ -96,22 +115,23 @@ channel?.addEventListener("message", (event) => {
   if (event.data === "signed-out" && state.status !== "anonymous") markAnonymous();
 });
 
-let inFlight: Promise<boolean> | null = null;
+let inFlight: Promise<RefreshResult> | null = null;
 
-/** Renew the access token. Resolves true if the session is still alive. */
-export function refreshSession(): Promise<boolean> {
-  inFlight ??= (async () => {
+/** Renew the access token (single-flight: concurrent callers share one request). */
+export function refreshSession(): Promise<RefreshResult> {
+  inFlight ??= (async (): Promise<RefreshResult> => {
     try {
       const response = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
         credentials: "include",
         cache: "no-store"
       });
-      if (!response.ok) return false;
+      if (response.status === 401 || response.status === 403) return "ended";
+      if (!response.ok) return "offline"; // a server error says nothing about the session
       applySession((await response.json()) as SessionResponse);
-      return true;
+      return "renewed";
     } catch {
-      return false; // network error: treat as not renewed; the caller decides what to show
+      return "offline";
     } finally {
       inFlight = null;
     }

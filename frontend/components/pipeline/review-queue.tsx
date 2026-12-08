@@ -51,7 +51,7 @@ function Suggestion({
   return (
     <article className="suggestion">
       <div className="suggestion-head">
-        {message.source === "gmail" ? <Mail className="size-4" /> : <MessageSquareText className="size-4" />}
+        {message.source !== "paste" ? <Mail className="size-4" /> : <MessageSquareText className="size-4" />}
         <div className="min-w-0">
           <p className="truncate font-semibold">{message.subject || message.sender || "Pasted message"}</p>
           {message.subject && message.sender && (

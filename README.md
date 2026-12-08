@@ -21,11 +21,18 @@ This repository demonstrates production-oriented skills commonly requested in Re
 
 - Nine pipeline stages (saved, applied, in review, assessment, interview, offer, accepted,
   rejected, withdrawn), one card per stage. Click a card to filter the list.
-- **Automatic pipeline**: recruiter emails (Gmail sync) and pasted messages move each job to the
+- **Automatic pipeline**: recruiter emails (Gmail, Outlook or any IMAP mailbox) and pasted messages move each job to the
   right stage. A local open-source AI model reads them, with keyword rules as a second opinion.
 - Uncertain detections become suggestions to confirm; every change has a history and can be undone
-- Edit any job; follow-up dates show as due/overdue and the worker emails a daily reminder
-- Settings: your own skills (for match scores), password, signed-in devices, delete account
+- Edit any job; follow-up dates show as due/overdue and the worker emails a reminder at 8 am in your timezone
+- **Add from a job link**: paste a posting URL (Greenhouse, Lever, or any page with schema.org
+  job data) and the form fills itself in
+- **Import and export CSV**: bring a spreadsheet in (with a dry-run preview of every row) or take
+  everything out; files open cleanly in Excel and Google Sheets
+- **Applications over time**: a weekly chart of applications and replies (8 weeks to 6 months),
+  with a table view
+- **Dark mode** (light, dark or follow the device)
+- Settings: your own skills (for match scores), theme, timezone, password, signed-in devices, delete account
 - Secure cookie sessions that renew while you work and ask "Still there?" when you're idle
 - Add, update, and delete job applications
 - Deterministic match scoring against a developer profile
@@ -41,7 +48,7 @@ Next.js client (:3000)
         v
 FastAPI service (:8000)   routes -> services -> SQLAlchemy models
         |        \
-        |         worker (python -m app.worker) ── Gmail API (read-only)
+        |         worker (python -m app.worker) ── Gmail / Microsoft Graph / IMAP (read-only)
         |                 \
         |                  Ollama (optional local AI model)
         v
@@ -107,12 +114,12 @@ owner can set a new one with **Forgot password**.
 ## Automatic pipeline updates
 
 ```text
-Gmail (read-only, every 15 min) ─┐
-"Paste a message" ───────────────┴─► classify ─► match a job ─► decide
-                                      │                           ├─ confident + later stage → move it (undoable)
-              Ollama model (optional) ┤                           ├─ new "thanks for applying" → create the job
-              + keyword rules         ┘                           ├─ unsure → "Needs your review"
-                                                                  └─ older news / closed job → no change
+Mailbox (read-only, every 15 min) ┐
+"Paste a message" ────────────────┴─► classify ─► match a job ─► decide
+                                       │                           ├─ confident + later stage → move it (undoable)
+               Ollama model (optional) ┤                           ├─ new "thanks for applying" → create the job
+               + keyword rules         ┘                           ├─ unsure → "Needs your review"
+                                                                   └─ older news / closed job → no change
 ```
 
 Rules that keep it safe:
@@ -126,7 +133,7 @@ Rules that keep it safe:
 - Emails are untrusted input: the model may only answer in a fixed JSON schema, and may only name one
   of the user's own jobs.
 - Only a 400-character snippet of job-related emails is stored. Unrelated emails keep nothing but
-  their Gmail id, which is needed to skip them next time.
+  their message id, which is needed to skip them next time.
 
 **AI model (optional).** Install [Ollama](https://ollama.com), then:
 
@@ -151,8 +158,41 @@ model runs on your own machine, so email text is never sent to a third-party AI 
 3. Run the worker next to the API: `python -m app.worker` (Docker Compose runs it as `worker`).
    **Connect Gmail** on the dashboard also starts a sync right away, and **Sync now** runs one on demand.
 
-The refresh token is encrypted at rest (Fernet, key from `TOKEN_ENCRYPTION_KEY` or `SECRET_KEY`).
-**Disconnect** deletes it and revokes access at Google.
+**Outlook / Microsoft 365 sync (optional).**
+
+1. In the Azure portal, open **Microsoft Entra ID → App registrations → New registration**.
+   Choose "Accounts in any organizational directory and personal Microsoft accounts", and add a
+   **Web** redirect URI: `FRONTEND_URL` + `/integrations/outlook/callback`
+   (e.g. `http://localhost:3000/integrations/outlook/callback`).
+2. Under **API permissions**, add the Microsoft Graph delegated permissions `Mail.Read`,
+   `offline_access` and `User.Read`. Under **Certificates & secrets**, create a client secret.
+3. Set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (and `MICROSOFT_TENANT` to limit sign-in
+   to one organization). **Connect Outlook** then appears in the "Connect a mailbox" dialog.
+
+**Any other mailbox over IMAP** (Yahoo, Zoho, iCloud, Fastmail, a company mail server). Create an
+*app password* in the mail provider's security settings and choose **Email (IMAP)**. The server
+is guessed from the address for well-known providers. CareerPilot opens the inbox read-only
+(`EXAMINE`, `BODY.PEEK`), so nothing is marked as read, and it only connects over TLS (port 993)
+to public addresses. Turn it off with `IMAP_ENABLED=false`.
+
+Tokens and app passwords are encrypted at rest (Fernet, key from `TOKEN_ENCRYPTION_KEY` or
+`SECRET_KEY`). **Disconnect** deletes them (and revokes access at Google for Gmail). Each user can
+connect one mailbox of each kind.
+
+## Import, export and job links
+
+- **Export CSV** downloads every job. Cells that start with `=`, `+`, `-` or `@` are prefixed with
+  `'` so a spreadsheet never runs them as formulas.
+- **Import CSV** accepts the export, a template (download it from the import dialog) or your own
+  spreadsheet. Common column names are recognised ("Company", "Organisation", "Position", "Status",
+  "Date applied", "CTC"...), and stage words such as "Interviewing" or "Ghosted" are mapped onto the
+  pipeline. Every file is checked first. Rows that already exist (same company and role) are
+  skipped, and rows with problems are listed with the reason. Limit: 1 MB and 2,000 rows.
+- **Add from a job link** reads the posting's public page once and fills in only the empty fields.
+  Greenhouse and Lever postings use their public APIs; other sites need schema.org `JobPosting`
+  data (most career sites have it). Only public `http(s)` addresses are fetched, and every redirect
+  is re-checked. Pages are capped at 2 MB and 15 seconds. LinkedIn and other sites that block
+  automated reading say so, and you can type the details in yourself.
 
 ## Sessions and security
 
@@ -163,6 +203,10 @@ The refresh token is encrypted at rest (Fernet, key from `TOKEN_ENCRYPTION_KEY` 
   asks first; **Continue** resumes without signing in again. A session ends after 7 days
   without use or 30 days in total.
 - Refresh tokens are single-use: reusing an old one (a stolen copy) ends the session.
+- If the API can't be reached when a page opens, the page says so and offers **Try again**.
+  You stay signed in; a dropped connection is never treated as a sign-out.
+- Sign-ups are limited per IP address (`SIGNUP_MAX_PER_IP_PER_HOUR`), and the confirmation
+  email can be re-sent once a minute (five times a day).
 - **Settings** shows every signed-in device, so you can sign one out or sign out everywhere.
   Changing or resetting the password signs out the other devices.
 - **Deploying:** the browser only sends the cookies if the site and the API are on the *same
@@ -218,14 +262,17 @@ Keep `workers × replicas × that` under your Supabase plan's connection limit.
 | `FRONTEND_URL` | `http://localhost:3000` | Public site URL used in reset emails |
 | `GOOGLE_CLIENT_ID` | empty | Enables Google sign-in (also `NEXT_PUBLIC_GOOGLE_CLIENT_ID` on the frontend) |
 | `GOOGLE_CLIENT_SECRET` | empty | Enables Gmail sync (same OAuth client) |
-| `TOKEN_ENCRYPTION_KEY` | derived from `SECRET_KEY` | Encrypts stored Gmail tokens |
+| `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | empty | Enable Outlook / Microsoft 365 sync |
+| `MICROSOFT_TENANT` | `common` | `common`, `organizations`, `consumers` or a tenant ID |
+| `IMAP_ENABLED` | `true` | Allow connecting other mailboxes over IMAP |
+| `TOKEN_ENCRYPTION_KEY` | derived from `SECRET_KEY` | Encrypts stored mailbox tokens and app passwords |
 | `OLLAMA_URL` | empty | Ollama server for the AI classifier; empty = keyword rules only |
 | `OLLAMA_MODEL` | `qwen2.5:3b` | Any Ollama chat model |
 | `OLLAMA_TIMEOUT_SECONDS` | `90` | Per message; falls back to rules on timeout |
 | `AUTO_APPLY_MIN_CONFIDENCE` | `0.75` | Below this, detections become suggestions |
-| `GMAIL_SYNC_INTERVAL_MINUTES` | `15` | How often the worker syncs |
-| `GMAIL_INITIAL_LOOKBACK_DAYS` | `30` | How far back the first sync reads |
-| `GMAIL_MAX_MESSAGES_PER_SYNC` | `50` | Emails fetched per sync |
+| `MAIL_SYNC_INTERVAL_MINUTES` | `15` | How often the worker syncs mailboxes (old name `GMAIL_SYNC_INTERVAL_MINUTES` still works) |
+| `MAIL_INITIAL_LOOKBACK_DAYS` | `30` | How far back the first sync reads (also `GMAIL_…`) |
+| `MAIL_MAX_MESSAGES_PER_SYNC` | `50` | Job emails processed per sync (also `GMAIL_…`) |
 | `PASSWORD_RESET_EXPIRE_MINUTES` | `30` | Reset link lifetime |
 | `SMTP_HOST` / `SMTP_PORT` | empty / `587` | Mail server; empty prints emails to the log (dev) |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | empty | Mail server login |
@@ -244,6 +291,8 @@ Keep `workers × replicas × that` under your Supabase plan's connection limit.
 | `COOKIE_DOMAIN` | empty | Only if the API and site need a shared parent domain |
 | `EMAIL_VERIFICATION_EXPIRE_HOURS` | `48` | Email confirmation link lifetime |
 | `PASTE_MAX_PER_HOUR` | `30` | Pasted messages per user per hour |
+| `LINK_LOOKUPS_PER_HOUR` | `30` | "Add from job link" lookups per user per hour |
+| `SIGNUP_MAX_PER_IP_PER_HOUR` | `10` | New accounts per client IP per hour |
 | `FOLLOW_UP_REMINDERS_ENABLED` | `true` | Worker emails due follow-ups (confirmed emails only) |
 | `SEED_DEMO_DATA` | `false` | Create `demo@careerpilot.dev` / `demo-password` with sample jobs (never in production) |
 | `DOCS_ENABLED` | on unless production | Serve `/docs`, `/redoc` and `/openapi.json` |
@@ -291,7 +340,7 @@ session cookies (plus an `X-CSRF-Token` header on changes), and API clients can 
 | `POST` | `/api/v1/auth/logout-all` | Sign out every device |
 | `GET` | `/api/v1/auth/sessions` | Devices where you're signed in |
 | `DELETE` | `/api/v1/auth/sessions/{id}` | Sign out one device |
-| `PATCH` | `/api/v1/auth/me` | Update name, skills, reminder preference |
+| `PATCH` | `/api/v1/auth/me` | Update name, skills, timezone, reminder preference |
 | `POST` | `/api/v1/auth/change-password` | Change (or first set) the password; signs out other devices |
 | `DELETE` | `/api/v1/auth/me` | Delete the account and all its data |
 | `POST` | `/api/v1/auth/verify-email` | Confirm the email with the emailed token |
@@ -301,25 +350,31 @@ session cookies (plus an `X-CSRF-Token` header on changes), and API clients can 
 | `GET` | `/api/v1/auth/me` | The current user |
 | `GET` | `/api/v1/jobs` | List jobs: `status`, `search`, `limit`, `offset` |
 | `POST` | `/api/v1/jobs` | Create a job |
+| `GET` | `/api/v1/jobs/export` | Download every job as CSV |
+| `GET` | `/api/v1/jobs/import/template` | A CSV template with an example row |
+| `POST` | `/api/v1/jobs/import` | Import a CSV (multipart `file`; `?dry_run=true` only checks it) |
+| `POST` | `/api/v1/jobs/from-link` | Read a job posting URL into a draft (nothing is saved) |
 | `GET` | `/api/v1/jobs/{id}` | Get one job |
 | `PATCH` | `/api/v1/jobs/{id}` | Partially update a job |
 | `DELETE` | `/api/v1/jobs/{id}` | Delete a job |
 | `GET` | `/api/v1/analytics` | Count per stage, response rate, match metrics |
+| `GET` | `/api/v1/analytics/timeline` | Applications, replies, interviews and offers per week (`weeks`=4–52) |
 | `GET` | `/api/v1/jobs/{id}/events` | Stage history of a job |
 | `POST` | `/api/v1/events/{id}/undo` | Undo a job's latest change |
 | `POST` | `/api/v1/inbox/messages` | Paste a message; the pipeline updates itself |
 | `GET` | `/api/v1/inbox/messages` | Processed messages (`?outcome=suggested` for the review queue) |
 | `POST` | `/api/v1/inbox/messages/{id}/confirm` | Accept or correct a suggestion |
 | `POST` | `/api/v1/inbox/messages/{id}/dismiss` | Dismiss a suggestion |
-| `GET` | `/api/v1/integrations/gmail` | Gmail connection and AI status |
-| `POST` | `/api/v1/integrations/gmail/connect` | Connect with a Google authorization code |
-| `POST` | `/api/v1/integrations/gmail/sync` | Sync now (runs in the background) |
-| `DELETE` | `/api/v1/integrations/gmail` | Disconnect and revoke |
+| `GET` | `/api/v1/integrations` | Connected mailboxes, available providers and AI status |
+| `POST` | `/api/v1/integrations/gmail/connect` | Connect Gmail with a Google authorization code |
+| `GET` | `/api/v1/integrations/outlook/authorize` | Start the Microsoft sign-in (returns the URL; PKCE) |
+| `POST` | `/api/v1/integrations/outlook/connect` | Finish it with the returned code and state |
+| `POST` | `/api/v1/integrations/imap/connect` | Connect a mailbox with an app password |
+| `POST` | `/api/v1/integrations/{provider}/sync` | Sync now (runs in the background) |
+| `DELETE` | `/api/v1/integrations/{provider}` | Disconnect (and revoke where the provider supports it) |
 
 ## Roadmap
 
-- Background reminders (follow-up dates) from the worker
-- Outlook / IMAP sync next to Gmail
 - Browser extension for importing listings
 - LLM-assisted resume tailoring
 

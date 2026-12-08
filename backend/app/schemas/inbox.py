@@ -1,10 +1,10 @@
-"""Schemas for the automatic pipeline: messages, suggestions, history and Gmail."""
+"""Schemas for the automatic pipeline: messages, suggestions, history and mailboxes."""
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.models import EventSource, JobStatus, MessageOutcome, MessageSource
+from app.models import EventSource, JobStatus, MailProvider, MessageOutcome, MessageSource
 from app.schemas.job import JobRead
 
 
@@ -73,15 +73,44 @@ class GmailConnect(BaseModel):
     code: str = Field(min_length=10, max_length=2048, description="Authorization code from Google sign-in")
 
 
-class GmailStatus(BaseModel):
-    available: bool  # Gmail sync is configured on the server
+class OutlookAuthorization(BaseModel):
+    url: str = Field(description="Send the browser here to sign in with Microsoft")
+    code_verifier: str = Field(description="PKCE secret: keep it in the browser and send it back to connect")
+
+
+class OutlookConnect(BaseModel):
+    code: str = Field(min_length=10, max_length=4096)
+    state: str = Field(min_length=10, max_length=2048)
+    code_verifier: str = Field(min_length=43, max_length=128)
+
+
+class ImapConnect(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256, description="An app password from the provider")
+    host: str | None = Field(
+        default=None, max_length=253, description="IMAP server; detected for common providers when empty"
+    )
+    username: str | None = Field(default=None, max_length=320, description="Defaults to the email address")
+
+
+class MailboxStatus(BaseModel):
+    provider: MailProvider
+    label: str
+    available: bool = Field(description="This provider is configured on the server")
     connected: bool
-    google_email: str | None = None
+    account_email: str | None = None
+    host: str | None = Field(default=None, description="IMAP server, for IMAP connections")
     last_synced_at: datetime | None = None
     last_error: str = ""
     messages_processed: int = 0
     syncing: bool = False
-    ai_enabled: bool  # an Ollama model is configured
+
+
+class IntegrationsStatus(BaseModel):
+    mailboxes: list[MailboxStatus]
+    ai_enabled: bool = Field(description="An Ollama model is configured")
     ai_model: str | None = None
 
 

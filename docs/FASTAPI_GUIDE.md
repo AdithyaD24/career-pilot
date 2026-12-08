@@ -14,6 +14,8 @@ backend/app/
 │   ├── middleware.py        Code that runs around every request (request id, timing)
 │   ├── security.py          Password hashing + JWT create/verify
 │   ├── google.py            Verify "Sign in with Google" ID tokens (RS256)
+│   ├── netguard.py          Only public addresses: blocks requests to localhost / private networks
+│   ├── fetch.py             Fetch a web page safely (size, time and redirect limits)
 │   ├── email.py             SMTP email (or log output in development)
 │   └── errors.py            Domain errors → HTTP responses
 ├── db/
@@ -25,7 +27,12 @@ backend/app/
 ├── services/
 │   ├── jobs.py              Business logic: list/create/update/delete, analytics
 │   ├── users.py             Registration and credential checks
-│   └── matching.py          Pure function: match score
+│   ├── matching.py          Pure function: match score
+│   ├── mail/                One module per mailbox provider: gmail.py, outlook.py, imap.py
+│   ├── csv_io.py            CSV export and import (with a dry run)
+│   ├── job_link.py          Read a job posting URL into a draft
+│   ├── timeline.py          Weekly activity for the chart
+│   └── rate_limit.py        A small database-backed rate limiter
 └── api/
     ├── deps.py              Reusable dependencies (DbSession, CurrentUser)
     ├── health.py            /health/live, /health/ready
@@ -103,9 +110,9 @@ one table. That's why a client can't send `id` or `match_score`.
 `202 Accepted` at once and schedules the sync:
 
 ```python
-@router.post("/sync", status_code=202)
-def sync_now(db: DbSession, user: CurrentUser, tasks: BackgroundTasks, factory: SessionFactory):
-    tasks.add_task(gmail.sync_user, factory, user.id)   # runs after the response is sent
+@router.post("/{provider}/sync", status_code=202)
+def sync_now(provider: MailProvider, user: CurrentUser, tasks: BackgroundTasks, factory: SessionFactory, ...):
+    tasks.add_task(mail.sync_user, factory, user.id, provider)   # runs after the response is sent
     return ...
 ```
 
@@ -124,17 +131,29 @@ enqueue, workers call the same service functions.
 
 ### Calling other services (Google, Ollama)
 
-`core/http.py` is the one place that makes outgoing HTTP calls. Services call
+`core/http.py` is the one place that makes outgoing API calls. Services call
 `http.request_json(...)`, and tests replace that single function with a fake
 (`monkeypatch.setattr(http, "request_json", fake)`). See `tests/test_automation.py` (`FakeGoogle`)
 and `tests/test_classifier.py`. The test suite therefore never needs network access or real
 credentials.
 
+**One interface, several providers.** Gmail, Outlook and IMAP look nothing alike (a REST API,
+Microsoft Graph, a 1980s text protocol), but `services/mail/base.py` defines one `Provider`
+shape: `fetch(connection, since=..., limit=..., seen=...)` returns `FetchedMessage`s. The sync loop
+in `services/mail/__init__.py` doesn't know which provider it is talking to. Adding a fourth one
+means a new module and one line in `PROVIDERS`; the tests use fake providers the same way.
+
+**Fetching user-supplied URLs (SSRF).** "Add from job link" fetches an address the *user* typed.
+Without care, `http://localhost:8000/...` or `http://169.254.169.254/` (cloud metadata) would
+let anyone read the server's private network. `core/netguard.py` resolves the host name, refuses
+if any address is not public, and then connects to **that exact IP**. Otherwise a DNS server
+could answer "public" to the check and "private" to the connection. Every redirect is checked
+again. The IMAP connection uses the same guard.
 ### The automatic pipeline in one picture
 
 ```text
 POST /inbox/messages ─┐                       services/classifier/  (Ollama + keyword rules)
-worker → Gmail ───────┴─► services/inbox.process_message ──► services/pipeline.is_automatic_move_allowed
+worker → mailboxes ───┴─► services/inbox.process_message ──► services/pipeline.is_automatic_move_allowed
                                     │                                  (forward-only rules)
                                     └─► services/activity.change_status ─► job_events (history, undo)
 ```

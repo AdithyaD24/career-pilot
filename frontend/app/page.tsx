@@ -3,7 +3,9 @@
 import {
   AlertCircle,
   CalendarClock,
+  ChevronDown,
   Compass,
+  Download,
   ExternalLink,
   History,
   Inbox,
@@ -17,14 +19,17 @@ import {
   Search,
   Settings,
   Sparkles,
-  Trash2
+  Trash2,
+  Upload
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { JobFormDialog } from "@/components/job-form-dialog";
-import { AutomationCard } from "@/components/pipeline/gmail-card";
+import { ActivityChart } from "@/components/pipeline/activity-chart";
+import { ImportDialog } from "@/components/pipeline/import-dialog";
+import { AutomationCard } from "@/components/pipeline/mail-card";
 import { JobHistoryDialog } from "@/components/pipeline/job-history-dialog";
 import { describeResult } from "@/components/pipeline/message-result";
 import { PasteMessageDialog } from "@/components/pipeline/paste-message-dialog";
@@ -32,6 +37,7 @@ import { RecentUpdates } from "@/components/pipeline/recent-updates";
 import { type ConfirmChoice, ReviewQueue } from "@/components/pipeline/review-queue";
 import { StageCards, type StageFilter } from "@/components/pipeline/stage-cards";
 import { RequireAuth, useSession } from "@/components/session-provider";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,19 +53,24 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   ApiError,
+  browserTimezone,
   confirmMessage,
   deleteJob,
   dismissMessage,
+  exportJobs,
   getAnalytics,
-  getGmail,
+  getIntegrations,
   getJobs,
   getMessages,
   resendVerification,
   undoEvent,
+  updateProfile,
   updateStatus
 } from "@/lib/api";
 import { JOB_STATUSES, STAGES } from "@/lib/pipeline";
-import type { Analytics, GmailStatus, InboundMessage, Job, JobStatus } from "@/lib/types";
+import type { Analytics, InboundMessage, IntegrationsStatus, Job, JobStatus } from "@/lib/types";
+
+const PAGE_SIZE = 50;
 
 function initials(name: string) {
   return name
@@ -243,14 +254,26 @@ export default function DashboardPage() {
 }
 
 function Dashboard() {
-  const { user, signOut } = useSession();
+  const { user, setUser, signOut } = useSession();
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobTotal, setJobTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [chartVersion, setChartVersion] = useState(0);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [suggestions, setSuggestions] = useState<InboundMessage[]>([]);
   const [recent, setRecent] = useState<InboundMessage[]>([]);
-  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [mail, setMail] = useState<IntegrationsStatus | null>(null);
   const [filter, setFilter] = useState<StageFilter>("all");
   const [query, setQuery] = useState("");
+  // The search box filters on the server (all jobs, not just the loaded page), a moment after typing stops.
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const loaded = useRef(PAGE_SIZE); // how many jobs the list shows; "Load more" raises it
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -266,19 +289,65 @@ function Dashboard() {
     []
   );
 
-  /** Reload everything the automatic pipeline can change. */
+  const jobQuery = useMemo(
+    () => ({ status: filter === "all" ? undefined : filter, search: search || undefined }),
+    [filter, search]
+  );
+
+  /** Reload everything the automatic pipeline can change. Keeps as many jobs loaded as before. */
   const refresh = useCallback(async () => {
     const [jobData, analyticsData, pending, latest] = await Promise.all([
-      getJobs(),
+      getJobs({ ...jobQuery, limit: Math.min(200, loaded.current) }),
       getAnalytics(),
       getMessages(["suggested"], 50),
       getMessages(["applied", "created", "confirmed"], 6)
     ]);
     setJobs(jobData.items);
+    setJobTotal(jobData.total);
     setAnalytics(analyticsData);
     setSuggestions(pending.items);
     setRecent(latest.items);
-  }, []);
+    setChartVersion((version) => version + 1);
+  }, [jobQuery]);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const page = await getJobs({ ...jobQuery, limit: PAGE_SIZE, offset: jobs.length });
+      const known = new Set(jobs.map((job) => job.id));
+      setJobs((current) => [...current, ...page.items.filter((job) => !known.has(job.id))]);
+      setJobTotal(page.total);
+      loaded.current = jobs.length + page.items.length;
+    } catch (err) {
+      if (!isSessionError(err)) toast.error("Could not load more opportunities");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // A new filter or search starts again from the first page.
+  const firstLoad = useRef(true);
+  useEffect(() => {
+    if (firstLoad.current) {
+      firstLoad.current = false;
+      return;
+    }
+    loaded.current = PAGE_SIZE;
+    getJobs({ ...jobQuery, limit: PAGE_SIZE })
+      .then((page) => {
+        setJobs(page.items);
+        setJobTotal(page.total);
+      })
+      .catch(() => undefined);
+  }, [jobQuery]);
+
+  // Accounts created before timezones existed: take this device's, once.
+  useEffect(() => {
+    const timezone = browserTimezone();
+    if (user && user.timezone === null && timezone) {
+      updateProfile({ timezone }).then(setUser).catch(() => undefined);
+    }
+  }, [user, setUser]);
 
   const softRefresh = useCallback(() => {
     refresh().catch(() => undefined); // non-critical; a failed session shows its own dialog
@@ -289,7 +358,7 @@ function Dashboard() {
       try {
         await refresh();
         setError("");
-        setGmail(await getGmail().catch(() => null));
+        setMail(await getIntegrations().catch(() => null));
       } catch (err) {
         if (isSessionError(err)) return;
         setError("The API is unavailable. Check that the FastAPI service is running.");
@@ -298,17 +367,19 @@ function Dashboard() {
       }
     };
     void loadData();
-  }, [refresh]);
+    // Only on first load; filters reload the list on their own (above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // While Gmail syncs in the background, poll until it's done, then show the results.
-  const syncing = gmail?.syncing ?? false;
+  // While a mailbox syncs in the background, poll until it's done, then show the results.
+  const syncing = mail?.mailboxes.some((mailbox) => mailbox.syncing) ?? false;
   useEffect(() => {
     if (!syncing) return;
     const timer = window.setInterval(async () => {
       try {
-        const status = await getGmail();
-        setGmail(status);
-        if (!status.syncing) softRefresh();
+        const status = await getIntegrations();
+        setMail(status);
+        if (!status.mailboxes.some((mailbox) => mailbox.syncing)) softRefresh();
       } catch {
         // Try again on the next tick.
       }
@@ -316,6 +387,7 @@ function Dashboard() {
     return () => window.clearInterval(timer);
   }, [syncing, softRefresh]);
 
+  // The server already filtered; filtering again hides a job the moment its stage changes.
   const visibleJobs = useMemo(() => {
     const needle = query.toLowerCase();
     return jobs.filter(
@@ -327,6 +399,7 @@ function Dashboard() {
 
   const handleSaved = (job: Job, created: boolean) => {
     setJobs((current) => (created ? [job, ...current] : current.map((item) => (item.id === job.id ? job : item))));
+    if (created) setJobTotal((total) => total + 1);
     softRefresh();
     toast.success(`${created ? "Added" : "Saved"} ${job.role} at ${job.company}`);
   };
@@ -390,6 +463,7 @@ function Dashboard() {
     setJobs((current) => current.filter((item) => item.id !== job.id));
     try {
       await deleteJob(job.id);
+      setJobTotal((total) => Math.max(0, total - 1));
       softRefresh();
       toast.success(`Deleted ${job.role} at ${job.company}`);
     } catch (err) {
@@ -414,6 +488,17 @@ function Dashboard() {
 
   const filterLabel = filter === "all" ? "All applications" : STAGES[filter].label;
 
+  const download = async () => {
+    setExporting(true);
+    try {
+      await exportJobs();
+    } catch (err) {
+      if (!isSessionError(err)) toast.error("The export failed. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <main>
       <header className="topbar">
@@ -428,6 +513,7 @@ function Dashboard() {
               </div>
             </div>
           )}
+          <ThemeToggle />
           <Button variant="outline" size="icon" asChild>
             <Link href="/settings" aria-label="Settings">
               <Settings />
@@ -514,9 +600,11 @@ function Dashboard() {
         />
 
         <div className="automation-grid">
-          <AutomationCard status={gmail} onStatus={setGmail} onPaste={() => setPasteOpen(true)} />
+          <AutomationCard status={mail} onStatus={setMail} onPaste={() => setPasteOpen(true)} />
           <RecentUpdates messages={recent} onUndo={(eventId) => void undo(eventId)} />
         </div>
+
+        <ActivityChart version={chartVersion} />
 
         <section className="workspace">
           <div className="section-heading">
@@ -524,8 +612,16 @@ function Dashboard() {
               <p className="eyebrow">OPPORTUNITY BOARD</p>
               <h2>
                 {filterLabel}{" "}
-                <span className="text-base font-semibold text-muted-foreground">({visibleJobs.length})</span>
+                <span className="text-base font-semibold text-muted-foreground">({jobTotal})</span>
               </h2>
+            </div>
+            <div className="workspace-tools">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload /> Import CSV
+              </Button>
+              <Button variant="outline" onClick={() => void download()} disabled={exporting}>
+                {exporting ? <Loader2 className="animate-spin" /> : <Download />} Export CSV
+              </Button>
             </div>
             <InputGroup className="h-10 w-full bg-card sm:w-80">
               <InputGroupAddon>
@@ -563,11 +659,25 @@ function Dashboard() {
                   onEdit={setEditingJob}
                 />
               ))}
+              {jobs.length < jobTotal && (
+                <div className="load-more">
+                  <span className="text-sm text-muted-foreground">
+                    Showing {jobs.length} of {jobTotal}
+                  </span>
+                  <Button variant="outline" onClick={() => void loadMore()} disabled={loadingMore}>
+                    {loadingMore ? <Loader2 className="animate-spin" /> : <ChevronDown />} Load more
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="empty-state">
               <Inbox className="mx-auto mb-2 size-6" />
-              {filter === "all" ? "No opportunities match this view." : `Nothing in ${filterLabel} right now.`}
+              {search
+                ? `Nothing matches “${search}”.`
+                : filter === "all"
+                  ? "No opportunities yet. Add one, or import your spreadsheet."
+                  : `Nothing in ${filterLabel} right now.`}
             </div>
           )}
         </section>
@@ -584,7 +694,15 @@ function Dashboard() {
         open={pasteOpen}
         onOpenChange={setPasteOpen}
         onProcessed={handleProcessed}
-        aiEnabled={gmail?.ai_enabled ?? false}
+        aiEnabled={mail?.ai_enabled ?? false}
+      />
+      <ImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={(created) => {
+          softRefresh();
+          toast.success(`Imported ${created} opportunit${created === 1 ? "y" : "ies"}`);
+        }}
       />
       <JobHistoryDialog job={historyJob} onOpenChange={(open) => !open && setHistoryJob(null)} onUndo={undo} />
 

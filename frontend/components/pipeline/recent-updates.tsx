@@ -34,7 +34,7 @@ export function RecentUpdates({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium">{describeResult(message).title}</p>
                 <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-                  {message.source === "gmail" ? (
+                  {message.source !== "paste" ? (
                     <Mail className="size-3" />
                   ) : (
                     <MessageSquareText className="size-3" />

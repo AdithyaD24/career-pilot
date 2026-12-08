@@ -12,6 +12,7 @@ app/services/sessions.py.
 
 import hashlib
 import hmac
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
@@ -119,3 +120,26 @@ def decode_email_verification_token(token: str) -> tuple[int, str] | None:
         return (int(claims["sub"]), str(claims["email"])) if claims else None
     except (TypeError, ValueError):
         return None
+
+
+def create_oauth_state(user_id: int, provider: str) -> str:
+    """The OAuth `state` for connecting a mailbox: says who started the flow, expires in 10 minutes.
+
+    Checked when the code comes back, so a code can't be attached to another account
+    (e.g. an attacker tricking a signed-in victim into connecting the attacker's mailbox).
+    """
+    now = datetime.now(UTC)
+    claims = {
+        "sub": str(user_id),
+        "provider": provider,
+        "nonce": secrets.token_urlsafe(8),
+        "typ": "oauth_state",
+        "iat": now,
+        "exp": now + timedelta(minutes=10),
+    }
+    return jwt.encode(claims, _secret(), algorithm=get_settings().jwt_algorithm)
+
+
+def oauth_state_matches(token: str, user_id: int, provider: str) -> bool:
+    claims = _decode(token, "oauth_state", ["provider"])
+    return bool(claims) and claims["sub"] == str(user_id) and claims["provider"] == provider

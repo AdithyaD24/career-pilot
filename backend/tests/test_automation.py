@@ -1,23 +1,13 @@
-"""The automatic pipeline: pasted messages, suggestions, undo, history and Gmail sync (Google mocked)."""
-
-import base64
+"""The automatic pipeline: pasted messages, suggestions, undo and history. Mail sync: test_mail.py."""
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
-from sqlalchemy.orm import Session, sessionmaker
 
-from app.core import http
 from app.core.config import get_settings
-from app.db.session import get_session_factory
-from app.main import app
-from app.models import GmailConnection
-from app.services import gmail
 from tests.conftest import register
 
 JOBS = "/api/v1/jobs"
 MESSAGES = "/api/v1/inbox/messages"
-GMAIL = "/api/v1/integrations/gmail"
 
 
 @pytest.fixture(autouse=True)
@@ -166,116 +156,4 @@ def test_users_cannot_touch_each_others_messages_or_events(client: TestClient):
 
 def test_requires_login(client: TestClient):
     assert client.post(MESSAGES, json={"body": "hello there friend"}).status_code == 401
-    assert client.get(GMAIL).status_code == 401
-
-
-# --- Gmail -------------------------------------------------------------------------------------
-
-
-def b64(text: str) -> str:
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
-
-
-def gmail_message(message_id: str, sender: str, subject: str, body: str, at_ms: int) -> dict:
-    return {
-        "id": message_id,
-        "internalDate": str(at_ms),
-        "payload": {
-            "mimeType": "multipart/alternative",
-            "headers": [{"name": "From", "value": sender}, {"name": "Subject", "value": subject}],
-            "parts": [
-                {"mimeType": "text/html", "body": {"data": b64(f"<p>{body}</p>")}},
-                {"mimeType": "text/plain", "body": {"data": b64(body)}},
-            ],
-        },
-    }
-
-
-class FakeGoogle:
-    def __init__(self) -> None:
-        self.messages: dict[str, dict] = {}
-        self.calls: list[str] = []
-        self.refresh_fails = False
-
-    def __call__(self, method: str, url: str, **kwargs) -> dict:
-        self.calls.append(url)
-        if url == gmail.TOKEN_URL and kwargs["form"]["grant_type"] == "authorization_code":
-            return {"access_token": "at", "refresh_token": "rt-secret", "scope": gmail.SCOPE}
-        if url == gmail.TOKEN_URL:
-            if self.refresh_fails:
-                raise http.HttpError(400, '{"error": "invalid_grant"}')
-            return {"access_token": "at"}
-        if url == gmail.REVOKE_URL:
-            return {}
-        if url.endswith("/profile"):
-            return {"emailAddress": "me@gmail.example"}
-        if url.endswith("/messages"):
-            return {"messages": [{"id": i} for i in self.messages]}
-        return self.messages[url.rsplit("/", 1)[1]]
-
-
-@pytest.fixture
-def google(monkeypatch: pytest.MonkeyPatch, db_session: Session) -> FakeGoogle:
-    fake = FakeGoogle()
-    monkeypatch.setattr(get_settings(), "google_client_id", "client-id")
-    monkeypatch.setattr(get_settings(), "google_client_secret", SecretStr("client-secret"))
-    monkeypatch.setattr(http, "request_json", fake)
-    # Background syncs open their own sessions: point them at the test database.
-    factory = sessionmaker(bind=db_session.get_bind(), autoflush=False, expire_on_commit=False)
-    app.dependency_overrides[get_session_factory] = lambda: factory
-    return fake
-
-
-def test_gmail_connect_and_sync(auth_client: TestClient, google: FakeGoogle, db_session: Session):
-    job = add_job(auth_client)
-    google.messages = {
-        # Out of order on purpose: the sync processes oldest first.
-        "m2": gmail_message(
-            "m2", "Acme <jobs@acme.com>", "Offer", "We are pleased to offer you the role!", 2000
-        ),
-        "m1": gmail_message("m1", "Acme <jobs@acme.com>", "Interview", "Let's schedule an interview.", 1000),
-        "m3": gmail_message("m3", "Shop <deals@shop.com>", "Sale", "50% off shoes, this week only", 3000),
-    }
-
-    connected = auth_client.post(f"{GMAIL}/connect", json={"code": "4/auth-code-from-google"})
-    assert connected.status_code == 200, connected.text
-    assert connected.json()["google_email"] == "me@gmail.example"
-
-    # The refresh token is stored encrypted, never in plain text.
-    stored = db_session.query(GmailConnection).one()
-    assert "rt-secret" not in stored.encrypted_refresh_token
-
-    # The first sync ran in the background after the response.
-    assert status_of(auth_client, job["id"]) == "offer"
-    status = auth_client.get(GMAIL).json()
-    assert status["messages_processed"] == 3 and status["last_error"] == "" and not status["syncing"]
-
-    # Unrelated mail keeps nothing but its id.
-    ignored = auth_client.get(MESSAGES, params={"outcome": "ignored"}).json()["items"]
-    assert ignored[0]["subject"] == "" and ignored[0]["snippet"] == ""
-
-    # Syncing again doesn't process the same emails twice.
-    google.calls.clear()
-    assert auth_client.post(f"{GMAIL}/sync").status_code == 202
-    assert not any(url.endswith(("/m1", "/m2", "/m3")) for url in google.calls)
-    assert auth_client.get(GMAIL).json()["messages_processed"] == 3
-
-
-def test_gmail_revoked_access_asks_to_reconnect(auth_client: TestClient, google: FakeGoogle):
-    auth_client.post(f"{GMAIL}/connect", json={"code": "4/auth-code-from-google"})
-    google.refresh_fails = True
-    auth_client.post(f"{GMAIL}/sync")
-    assert "reconnect" in auth_client.get(GMAIL).json()["last_error"]
-
-
-def test_gmail_disconnect_revokes_access(auth_client: TestClient, google: FakeGoogle):
-    auth_client.post(f"{GMAIL}/connect", json={"code": "4/auth-code-from-google"})
-    assert auth_client.delete(GMAIL).status_code == 204
-    assert gmail.REVOKE_URL in google.calls
-    assert auth_client.get(GMAIL).json()["connected"] is False
-
-
-def test_gmail_needs_server_configuration(auth_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(get_settings(), "google_client_secret", None)
-    assert auth_client.get(GMAIL).json()["available"] is False
-    assert auth_client.post(f"{GMAIL}/connect", json={"code": "4/auth-code-from-google"}).status_code == 503
+    assert client.get("/api/v1/integrations").status_code == 401

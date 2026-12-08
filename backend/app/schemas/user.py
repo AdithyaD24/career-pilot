@@ -1,10 +1,26 @@
 from datetime import datetime
+from functools import cache
 from typing import Annotated, Literal
+from zoneinfo import available_timezones
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 # Argon2 has no 72-byte limit (unlike bcrypt), but cap length so huge inputs can't be used for DoS.
 Password = Annotated[str, Field(min_length=8, max_length=128)]
+
+
+@cache
+def _timezones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def _check_timezone(value: str) -> str:
+    if value not in _timezones():
+        raise ValueError("must be an IANA timezone such as Asia/Kolkata")
+    return value
+
+
+Timezone = Annotated[str, Field(max_length=64, examples=["Asia/Kolkata"]), AfterValidator(_check_timezone)]
 
 
 class UserCreate(BaseModel):
@@ -13,6 +29,13 @@ class UserCreate(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=1, max_length=120)
     password: Password
+    # Sent by the browser. An unknown name must never block signing up: it is dropped instead.
+    timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def known_timezone_or_none(cls, value: str | None) -> str | None:
+        return value if value in _timezones() else None
 
 
 class UserRead(BaseModel):
@@ -29,6 +52,7 @@ class UserRead(BaseModel):
     email_verified: bool
     skills: list[str]
     email_reminders: bool
+    timezone: str | None = Field(description="IANA timezone; null until set (then UTC is used)")
 
 
 class Token(BaseModel):
@@ -70,6 +94,7 @@ class ProfileUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=120)
     skills: UserSkills | None = None
     email_reminders: bool | None = None
+    timezone: Timezone | None = None
 
 
 class ChangePassword(BaseModel):

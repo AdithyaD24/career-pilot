@@ -15,7 +15,15 @@ x-api-env: &api-env
   # AI classifier: set OLLAMA_URL=http://ollama:11434 and start with `--profile ai`.
   OLLAMA_URL: ${OLLAMA_URL:-}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
-  GMAIL_SYNC_INTERVAL_MINUTES: ${GMAIL_SYNC_INTERVAL_MINUTES:-15}
+  # Outlook sync (optional) and IMAP for other providers.
+  MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+  MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+  MICROSOFT_TENANT: ${MICROSOFT_TENANT:-common}
+  IMAP_ENABLED: ${IMAP_ENABLED:-true}
+  # GMAIL_SYNC_INTERVAL_MINUTES is the old name and still works.
+  MAIL_SYNC_INTERVAL_MINUTES: ${MAIL_SYNC_INTERVAL_MINUTES:-${GMAIL_SYNC_INTERVAL_MINUTES:-15}}
+  SIGNUP_MAX_PER_IP_PER_HOUR: ${SIGNUP_MAX_PER_IP_PER_HOUR:-10}
+  LINK_LOOKUPS_PER_HOUR: ${LINK_LOOKUPS_PER_HOUR:-30}
   SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-587}
   SMTP_USERNAME: ${SMTP_USERNAME:-}
@@ -57,7 +65,7 @@ services:
       - "8000:8000"
     restart: unless-stopped
 
-  # Syncs connected Gmail accounts every GMAIL_SYNC_INTERVAL_MINUTES.
+  # Syncs connected mailboxes (Gmail, Outlook, IMAP) every MAIL_SYNC_INTERVAL_MINUTES.
   worker:
     build: ./backend
     command: ["python", "-m", "app.worker"]

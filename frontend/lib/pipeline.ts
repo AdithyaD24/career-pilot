@@ -17,21 +17,21 @@ export interface StageInfo {
   label: string;
   /** Shown under the count on the stage card. */
   hint: string;
-  /** CSS colour for the stage's dot and active card. */
+  /** CSS colour for the stage's dot and active card (a variable: it changes with the theme). */
   color: string;
   closed?: boolean;
 }
 
 export const STAGES: Record<JobStatus, StageInfo> = {
-  saved: { label: "Saved", hint: "Not applied yet", color: "#8a938c" },
-  applied: { label: "Applied", hint: "Waiting to hear back", color: "#3b82c4" },
-  in_review: { label: "In review", hint: "Shortlisted / screening", color: "#6d63c9" },
-  assessment: { label: "Assessment", hint: "Tests & assignments", color: "#b7791f" },
-  interview: { label: "Interview", hint: "Talking to the team", color: "#d0622b" },
-  offer: { label: "Offer", hint: "Decide and negotiate", color: "#176b42" },
-  accepted: { label: "Accepted", hint: "You said yes", color: "#0f5132", closed: true },
-  rejected: { label: "Rejected", hint: "Not this time", color: "#b4373a", closed: true },
-  withdrawn: { label: "Withdrawn", hint: "You stepped back", color: "#6b6f6c", closed: true }
+  saved: { label: "Saved", hint: "Not applied yet", color: "var(--stage-saved)" },
+  applied: { label: "Applied", hint: "Waiting to hear back", color: "var(--stage-applied)" },
+  in_review: { label: "In review", hint: "Shortlisted / screening", color: "var(--stage-in_review)" },
+  assessment: { label: "Assessment", hint: "Tests & assignments", color: "var(--stage-assessment)" },
+  interview: { label: "Interview", hint: "Talking to the team", color: "var(--stage-interview)" },
+  offer: { label: "Offer", hint: "Decide and negotiate", color: "var(--stage-offer)" },
+  accepted: { label: "Accepted", hint: "You said yes", color: "var(--stage-accepted)", closed: true },
+  rejected: { label: "Rejected", hint: "Not this time", color: "var(--stage-rejected)", closed: true },
+  withdrawn: { label: "Withdrawn", hint: "You stepped back", color: "var(--stage-withdrawn)", closed: true }
 };
 
 export const stageLabel = (status: JobStatus | null | undefined) =>

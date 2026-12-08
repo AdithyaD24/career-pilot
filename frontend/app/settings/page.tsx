@@ -9,6 +9,7 @@ import {
   LogOut,
   MailCheck,
   MailWarning,
+  Palette,
   Save,
   ShieldCheck,
   Trash2,
@@ -20,6 +21,7 @@ import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 
 import { PasswordField, TextField } from "@/components/form-fields";
+import { ThemeChoice, ThemeToggle } from "@/components/theme-toggle";
 import { RequireAuth, useSession } from "@/components/session-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -290,7 +292,7 @@ function SessionsCard() {
         {devices === null ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : (
-          <ul className="grid gap-2" aria-label="Signed-in devices">
+          <ul className="grid min-w-0 gap-2" aria-label="Signed-in devices">
             {devices.map((device) => (
               <li key={device.id} className="flex items-center gap-3 rounded-lg border p-3 text-sm">
                 <Laptop className="size-4 shrink-0 text-muted-foreground" />
@@ -299,8 +301,10 @@ function SessionsCard() {
                     {describeDevice(device.user_agent)}
                     {device.current && <span className="ml-2 text-xs text-primary">This device</span>}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    Last active {formatTime(device.last_used_at)} · signed in {formatTime(device.created_at)}
+                  <p className="text-xs text-muted-foreground">
+                    <span className="whitespace-nowrap">Last active {formatTime(device.last_used_at)}</span>
+                    {" · "}
+                    <span className="whitespace-nowrap">signed in {formatTime(device.created_at)}</span>
                   </p>
                 </div>
                 {!device.current && (
@@ -346,7 +350,7 @@ function DeleteCard({ user }: { user: User }) {
           <Trash2 className="size-4" /> Delete account
         </CardTitle>
         <CardDescription>
-          Permanently deletes your account, jobs, history and messages, and disconnects Gmail. This can&apos;t be
+          Permanently deletes your account, jobs, history and messages, and disconnects any connected mailbox. This can&apos;t be
           undone.
         </CardDescription>
       </CardHeader>
@@ -365,20 +369,101 @@ function DeleteCard({ user }: { user: User }) {
   );
 }
 
+function deviceTimezone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function timezoneOptions(current: string) {
+  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return Array.from(new Set([current, "UTC", ...zones])).sort((a, b) => a.localeCompare(b));
+}
+
+function AppearanceCard({ user, onSaved }: { user: User; onSaved: (user: User) => void }) {
+  const [saving, setSaving] = useState(false);
+  const current = user.timezone ?? "UTC";
+  const device = deviceTimezone();
+  const options = timezoneOptions(current);
+
+  const save = async (timezone: string) => {
+    setSaving(true);
+    try {
+      onSaved(await updateProfile({ timezone }));
+      toast.success(`Timezone set to ${timezone}`);
+    } catch (err) {
+      if (!isSessionError(err)) toast.error(errorText(err, "Could not save the timezone"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Palette className="size-4" /> Appearance and region
+        </CardTitle>
+        <CardDescription>
+          The theme is saved on this device. Your timezone decides when follow-ups are due and how weeks are
+          counted in charts.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-5">
+        <div className="grid gap-2">
+          <span className="text-sm font-medium">Theme</span>
+          <ThemeChoice />
+        </div>
+        <div className="grid gap-2">
+          <label htmlFor="timezone" className="text-sm font-medium">
+            Timezone
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              id="timezone"
+              className="native-select"
+              value={current}
+              disabled={saving}
+              onChange={(event) => void save(event.target.value)}
+            >
+              {options.map((zone) => (
+                <option key={zone} value={zone}>
+                  {zone.replaceAll("_", " ")}
+                </option>
+              ))}
+            </select>
+            {saving && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          </div>
+          {device && device !== current && (
+            <p className="text-xs text-muted-foreground">
+              This device is set to {device.replaceAll("_", " ")}.{" "}
+              <button type="button" className="font-medium text-primary underline-offset-4 hover:underline" onClick={() => void save(device)}>
+                Use it
+              </button>
+            </p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function Settings() {
   const { user, setUser } = useSession();
   if (!user) return null;
   return (
     <main className="shell max-w-2xl py-10">
-      <Button variant="ghost" asChild className="-ml-3 mb-4">
-        <Link href="/">
-          <ArrowLeft /> Back to dashboard
-        </Link>
-      </Button>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <Button variant="ghost" asChild className="-ml-3">
+          <Link href="/">
+            <ArrowLeft /> Back to dashboard
+          </Link>
+        </Button>
+        <ThemeToggle />
+      </div>
       <p className="eyebrow">ACCOUNT</p>
       <h1 className="mb-8 text-4xl">Settings</h1>
       <div className="grid gap-5">
         <ProfileCard user={user} onSaved={setUser} />
+        <AppearanceCard user={user} onSaved={setUser} />
         <EmailCard user={user} />
         <PasswordCard user={user} onSaved={setUser} />
         <SessionsCard />

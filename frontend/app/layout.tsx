@@ -18,7 +18,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={cn("font-sans", dmSans.variable, manrope.variable)}>
+    // next-themes sets the "dark" class before React loads, so the server HTML differs by design.
+    <html lang="en" className={cn("font-sans", dmSans.variable, manrope.variable)} suppressHydrationWarning>
       <body>
         <Providers>{children}</Providers>
       </body>

@@ -41,7 +41,9 @@ export default defineConfig({
         OLLAMA_URL: "",
         GOOGLE_CLIENT_ID: "",
         GOOGLE_CLIENT_SECRET: "",
-        SMTP_HOST: ""
+        SMTP_HOST: "",
+        // Every test signs up from 127.0.0.1: lift the per-IP sign-up limit for this throwaway API.
+        SIGNUP_MAX_PER_IP_PER_HOUR: "10000"
       }
     },
     {

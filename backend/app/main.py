@@ -62,7 +62,8 @@ def create_app() -> FastAPI:
         # which in turn requires an explicit list of origins (never "*").
         allow_credentials=True,
         allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", REQUEST_ID_HEADER],
-        expose_headers=[REQUEST_ID_HEADER],
+        # Content-Disposition carries the file name of CSV downloads; Retry-After the wait on a 429.
+        expose_headers=[REQUEST_ID_HEADER, "Content-Disposition", "Retry-After"],
     )
     register_exception_handlers(app)
 

@@ -55,3 +55,20 @@ test("when the session is over, the user is asked to sign in again", async ({ pa
   await ended.getByRole("button", { name: "Sign in again" }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
+
+test("an unreachable API on reload doesn't sign the user out", async ({ page }) => {
+  await signUp(page);
+  // The network drops just as the page reloads: the refresh call never gets an answer.
+  await page.route("**/auth/refresh", (route) => route.abort("internetdisconnected"));
+  await page.reload();
+  await expect(page.getByText("Couldn't reach CareerPilot")).toBeVisible({ timeout: 10_000 });
+  await expect(page).not.toHaveURL(/\/login/);
+
+  // Back online: Try again restores the same session.
+  await page.unroute("**/auth/refresh");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Your next role is a pipeline." })).toBeVisible();
+  await page.reload();
+  await expect(page).not.toHaveURL(/\/login/);
+  await expect(page.locator(".activity-panel")).toBeVisible();
+});

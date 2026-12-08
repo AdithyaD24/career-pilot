@@ -116,3 +116,26 @@ export const deleteAccountSchema = z.object({
   confirmText: z.string().refine((value) => value.trim() === "DELETE", "Type DELETE in capitals to confirm")
 });
 export type DeleteAccountValues = z.infer<typeof deleteAccountSchema>;
+
+// Mirrors ImapConnect (app/schemas/inbox.py).
+export const imapSchema = z.object({
+  email,
+  password: z.string().min(1, "Enter the app password").max(256, "Use at most 256 characters"),
+  host: z
+    .string()
+    .trim()
+    .max(253, "Use at most 253 characters")
+    .refine((value) => !value || /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(value), "Enter a server name such as imap.example.com"),
+  username: z.string().trim().max(320, "Use at most 320 characters")
+});
+export type ImapValues = z.infer<typeof imapSchema>;
+
+export const jobLinkSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, "Paste the link to the job posting")
+    .max(500, "Use at most 500 characters")
+    .pipe(z.url({ protocol: /^https?$/, error: "Enter a link starting with https://" }))
+});
+export type JobLinkValues = z.infer<typeof jobLinkSchema>;

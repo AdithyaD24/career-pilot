@@ -45,10 +45,21 @@ def run_migrations_online() -> None:
     # Same SSL / pooler handling as the app (see app/db/session.py), but no pool for a one-off run.
     connectable = build_engine(database_url, null_pool=True)
     with connectable.connect() as connection:
+        sqlite = connection.dialect.name == "sqlite"
+        if sqlite:
+            # SQLite changes a table by copying it and dropping the original. With foreign keys
+            # on, dropping e.g. `users` would cascade-delete every job. Turn them off while
+            # migrating (must happen outside a transaction), and check them at the end.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
         # render_as_batch lets ALTER TABLE migrations work on SQLite too.
         context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
         with context.begin_transaction():
             context.run_migrations()
+        if sqlite:
+            broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+            if broken:
+                raise RuntimeError(f"Migration left rows with broken foreign keys: {broken[:5]}")
 
 
 if context.is_offline_mode():

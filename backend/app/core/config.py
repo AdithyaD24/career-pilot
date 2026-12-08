@@ -9,7 +9,7 @@ validated in one place.
 from functools import lru_cache
 from typing import Annotated, Literal, Self
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 DEV_SECRET_KEY = "dev-only-insecure-secret-key-change-me-0000"  # noqa: S105 (rejected in production)
@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "CareerPilot API"
-    app_version: str = "2.1.0"
+    app_version: str = "2.2.0"
     environment: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
@@ -92,15 +92,34 @@ class Settings(BaseSettings):
     # Detections at least this confident change the status automatically; weaker ones
     # become suggestions the user confirms.
     auto_apply_min_confidence: float = 0.75
-    gmail_sync_interval_minutes: int = 15
-    gmail_initial_lookback_days: int = 30
-    gmail_max_messages_per_sync: int = 50
+    # Mail sync (Gmail, Outlook, IMAP). The GMAIL_* names from v2.0 still work.
+    mail_sync_interval_minutes: int = Field(
+        default=15, validation_alias=AliasChoices("mail_sync_interval_minutes", "gmail_sync_interval_minutes")
+    )
+    mail_initial_lookback_days: int = Field(
+        default=30, validation_alias=AliasChoices("mail_initial_lookback_days", "gmail_initial_lookback_days")
+    )
+    mail_max_messages_per_sync: int = Field(
+        default=50, validation_alias=AliasChoices("mail_max_messages_per_sync", "gmail_max_messages_per_sync")
+    )
+    # Outlook sync: an app registration in Microsoft Entra ID (portal.azure.com) with the
+    # delegated Graph permissions Mail.Read, User.Read and offline_access, and the redirect URI
+    # {FRONTEND_URL}/integrations/outlook/callback. Leave empty to hide "Connect Outlook".
+    microsoft_client_id: str | None = None
+    microsoft_client_secret: SecretStr | None = None
+    # "common" allows personal (Outlook.com) and work/school accounts.
+    microsoft_tenant: str = "common"
+    # IMAP sync for other providers (Yahoo, iCloud, Zoho, ...) with an app password.
+    imap_enabled: bool = True
+    # "Add from job link": job pages fetched per user per hour.
+    link_lookups_per_hour: int = 30
     # Pasted messages per user per hour (each can take seconds of AI time).
     paste_max_per_hour: int = 30
     # The worker emails a daily digest of follow-ups that are due (verified emails only).
     follow_up_reminders_enabled: bool = True
-    # Encrypts stored Gmail refresh tokens. Derived from SECRET_KEY when empty; set it
-    # separately if you may rotate SECRET_KEY (rotating either needs Gmail reconnects).
+    # Encrypts stored mailbox secrets (OAuth refresh tokens, IMAP app passwords). Derived from
+    # SECRET_KEY when empty; set it separately if you may rotate SECRET_KEY (rotating either
+    # means every mailbox must be connected again).
     token_encryption_key: SecretStr | None = None
 
     # Outgoing email. With no SMTP_HOST, emails are written to the log instead (fine for dev).
@@ -116,6 +135,8 @@ class Settings(BaseSettings):
     login_max_failures_per_email: int = 5
     login_max_failures_per_ip: int = 20
     login_window_minutes: int = 15
+    # New accounts per IP address per hour (stops scripted mass sign-ups).
+    signup_max_per_ip_per_hour: int = 10
 
     # Insert a demo user and demo jobs on startup when the table is empty. Never enable in production.
     seed_demo_data: bool = False
@@ -139,7 +160,7 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + value.removeprefix(prefix)
         return value
 
-    @field_validator("cookie_secure", "cookie_domain", mode="before")
+    @field_validator("cookie_secure", "cookie_domain", "microsoft_client_id", mode="before")
     @classmethod
     def empty_means_unset(cls, value: object) -> object:
         # docker compose passes unset variables as "": treat that as "use the default".

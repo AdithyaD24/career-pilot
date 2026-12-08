@@ -110,3 +110,47 @@ class JobPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class JobLinkLookup(BaseModel):
+    url: Annotated[str, Field(min_length=10, max_length=500), AfterValidator(_check_url)]
+
+
+class JobDraftRead(BaseModel):
+    """Details read from a job posting, to pre-fill the form. Nothing is saved."""
+
+    source_url: str
+    company: str
+    role: str
+    location: str
+    work_mode: WorkMode | None
+    min_ctc: int | None
+    max_ctc: int | None
+    skills: list[str]
+    found: list[str] = Field(description="Which fields were found on the page")
+    source: str = Field(
+        description="Where they came from: Greenhouse, Lever, schema.org JobPosting, page title"
+    )
+
+
+class ImportRowError(BaseModel):
+    row: int = Field(description="Line number in the file (the header is line 1)")
+    message: str
+
+
+class ImportPreview(BaseModel):
+    company: str
+    role: str
+    status: JobStatus
+
+
+class ImportResult(BaseModel):
+    dry_run: bool
+    total_rows: int
+    ready: int = Field(description="Valid new jobs: imported, or to be imported on a dry run")
+    created: int
+    duplicates: int = Field(description="Rows skipped: same company and role as an existing job")
+    invalid: int = Field(description="Rows skipped because of errors")
+    errors: list[ImportRowError] = Field(description="The first 50 errors")
+    unknown_columns: list[str] = Field(description="Columns that were not recognised and were ignored")
+    preview: list[ImportPreview] = Field(description="The first few jobs to be imported")

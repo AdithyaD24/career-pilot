@@ -1,8 +1,8 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, Loader2, Plus, Save } from "lucide-react";
-import { useEffect } from "react";
+import { AlertCircle, Link2, Loader2, Plus, Save, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import { TextAreaField, TextField } from "@/components/form-fields";
@@ -19,10 +19,11 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { createJob, updateJob } from "@/lib/api";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { createJob, jobFromLink, updateJob } from "@/lib/api";
 import { JOB_STATUSES, STAGES } from "@/lib/pipeline";
-import type { Job, JobInput } from "@/lib/types";
-import { jobSchema, type JobFormValues } from "@/lib/validation";
+import type { Job, JobDraft, JobInput } from "@/lib/types";
+import { jobLinkSchema, jobSchema, type JobFormValues } from "@/lib/validation";
 
 const WORK_MODES = [
   { value: "unspecified", label: "Not specified" },
@@ -76,6 +77,85 @@ function toInput(values: JobFormValues): JobInput {
       .filter(Boolean),
     follow_up_on: values.follow_up_on || null
   };
+}
+
+const FOUND_LABELS: Record<string, string> = {
+  company: "company",
+  role: "role",
+  location: "location",
+  work_mode: "work mode",
+  min_ctc: "CTC",
+  skills: "skills"
+};
+
+/** Paste a job posting link; the details found on the page pre-fill the form. */
+function LinkLookup({ onDraft }: { onDraft: (draft: JobDraft) => void }) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const lookup = async () => {
+    const parsed = jobLinkSchema.safeParse({ url });
+    if (!parsed.success) {
+      setMessage({ ok: false, text: parsed.error.issues[0]?.message ?? "Enter a valid link" });
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const draft = await jobFromLink(parsed.data.url);
+      onDraft(draft);
+      setMessage(
+        draft.found.length
+          ? {
+              ok: true,
+              text: `Filled in ${draft.found.map((name) => FOUND_LABELS[name] ?? name).join(", ")} from ${draft.source}. Check them before saving.`
+            }
+          : { ok: false, text: "Couldn't find job details on that page. The link is saved; fill in the rest by hand." }
+      );
+    } catch (error) {
+      setMessage({ ok: false, text: error instanceof Error ? error.message : "Could not read that page" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="link-lookup">
+      <label htmlFor="job-link" className="text-sm font-medium">
+        Have a link? Fill the form from the job posting
+      </label>
+      <InputGroup className="mt-2">
+        <InputGroupAddon>
+          <Link2 />
+        </InputGroupAddon>
+        <InputGroupInput
+          id="job-link"
+          type="url"
+          inputMode="url"
+          placeholder="https://jobs.lever.co/…"
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void lookup();
+            }
+          }}
+        />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton variant="secondary" disabled={busy} onClick={() => void lookup()}>
+            {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} Fill in
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+      {message && (
+        <p role="status" className={`mt-2 text-xs ${message.ok ? "text-muted-foreground" : "text-destructive"}`}>
+          {message.text}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function SelectField({
@@ -136,6 +216,23 @@ export function JobFormDialog({
     if (open) form.reset(job ? toFormValues(job) : EMPTY);
   }, [open, job, form]);
 
+  const applyDraft = (draft: JobDraft) => {
+    const current = form.getValues();
+    // Only fill what was found; keep anything the user already typed.
+    const keep = (value: string, found: string) => value || found;
+    form.reset({
+      ...current,
+      company: keep(current.company, draft.company),
+      role: keep(current.role, draft.role),
+      location: keep(current.location, draft.location),
+      work_mode: current.work_mode === "unspecified" && draft.work_mode ? draft.work_mode : current.work_mode,
+      min_ctc: keep(current.min_ctc, draft.min_ctc === null ? "" : String(draft.min_ctc)),
+      max_ctc: keep(current.max_ctc, draft.max_ctc === null ? "" : String(draft.max_ctc)),
+      skills: keep(current.skills, draft.skills.join(", ")),
+      source_url: keep(current.source_url, draft.source_url)
+    });
+  };
+
   const onSubmit = async (values: JobFormValues) => {
     try {
       const saved = job ? await updateJob(job.id, toInput(values)) : await createJob(toInput(values));
@@ -160,6 +257,7 @@ export function JobFormDialog({
         </DialogHeader>
 
         <div className="-mx-4 overflow-y-auto px-4 pb-1">
+          {!editing && open && <LinkLookup onDraft={applyDraft} />}
           <form id="job-form" onSubmit={form.handleSubmit(onSubmit)} noValidate>
             <FieldGroup className="grid gap-4 sm:grid-cols-2">
               <TextField control={form.control} name="company" label="Company" />
