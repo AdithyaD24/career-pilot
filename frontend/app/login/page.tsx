@@ -10,6 +10,7 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { GoogleButton } from "@/components/auth/google-button";
 import { PasswordField, TextField } from "@/components/form-fields";
 import { useRedirectIfSignedIn, useSession } from "@/components/session-provider";
+import { nextPath, useNextHref } from "@/lib/redirect";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
@@ -25,11 +26,12 @@ export default function LoginPage() {
 
   const { signIn } = useSession();
   useRedirectIfSignedIn();
+  const otherHref = useNextHref("/register");
 
   const onSubmit = async (values: LoginValues) => {
     try {
       signIn(await login(values.email, values.password));
-      router.replace("/");
+      router.replace(nextPath());
     } catch (error) {
       // "root" errors belong to the whole form, not one field.
       form.setError("root", { message: error instanceof Error ? error.message : "Sign-in failed" });
@@ -45,7 +47,7 @@ export default function LoginPage() {
       footer={
         <span>
           New here?{" "}
-          <Link href="/register" className="font-semibold text-primary hover:underline">
+          <Link href={otherHref} className="font-semibold text-primary hover:underline">
             Create an account
           </Link>
         </span>

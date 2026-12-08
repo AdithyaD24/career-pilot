@@ -68,6 +68,7 @@ export const jobSchema = z
     skills: z.string().max(1500),
     source_url: z.union([z.literal(""), z.url({ protocol: /^https?$/, error: "Enter a full http(s) URL" })]),
     notes: z.string().max(5000, "At most 5000 characters"),
+    description: z.string().max(10000, "At most 10,000 characters"),
     follow_up_on: z.string()
   })
   .refine(
@@ -139,3 +140,8 @@ export const jobLinkSchema = z.object({
     .pipe(z.url({ protocol: /^https?$/, error: "Enter a link starting with https://" }))
 });
 export type JobLinkValues = z.infer<typeof jobLinkSchema>;
+
+export const resumeSchema = z.object({
+  text: z.string().max(15000, "At most 15,000 characters: keep the parts that matter most")
+});
+export type ResumeValues = z.infer<typeof resumeSchema>;

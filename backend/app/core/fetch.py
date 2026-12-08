@@ -23,7 +23,7 @@ MAX_BYTES = 2_000_000
 TIMEOUT = 8  # seconds per network operation
 DEADLINE = 15  # seconds for the whole fetch, redirects included
 MAX_REDIRECTS = 5
-USER_AGENT = "Mozilla/5.0 (compatible; CareerPilot/2.2; job link preview)"
+USER_AGENT = "Mozilla/5.0 (compatible; CareerPilot/2.3; job link preview)"
 _TEXT_TYPES = ("text/html", "application/xhtml+xml", "application/json", "application/ld+json", "text/plain")
 
 

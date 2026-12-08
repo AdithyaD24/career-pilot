@@ -27,6 +27,7 @@ from app.core.config import get_settings
 from app.core.errors import BadRequestError
 from app.core.fetch import FetchError, fetch_page
 from app.models import User, WorkMode
+from app.schemas.job import DESCRIPTION_MAX_CHARS
 from app.services import rate_limit
 from app.services.mail.base import html_to_text
 
@@ -106,7 +107,7 @@ class JobDraft:
     max_ctc: int | None = None
     skills: list[str] = field(default_factory=list)
     source: str = ""  # where the details came from
-    description: str = ""  # plain text, used for skills; not returned
+    description: str = ""  # the posting's plain text, tidied by lookup()
 
     def found(self) -> list[str]:
         names = ["company", "role", "location", "work_mode", "min_ctc", "skills"]
@@ -266,8 +267,8 @@ def _in_a_list(text: str, start: int, end: int) -> bool:
     return bool(re.search(r"[,/(|•]\s*$", before) or re.match(r"\s*[,/;)|]", after))
 
 
-def find_skills(text: str, extra: list[str]) -> list[str]:
-    """Skills mentioned in text, most mentioned first."""
+def find_skills(text: str, extra: list[str], limit: int | None = MAX_SKILLS) -> list[str]:
+    """Skills mentioned in text, most mentioned first (at most `limit`; None for all)."""
     counts: dict[str, tuple[int, int]] = {}  # skill -> (count, first position)
     candidates = {skill.lower(): skill for skill in SKILL_VOCABULARY}
     candidates.update(SKILL_SYNONYMS)
@@ -284,7 +285,7 @@ def find_skills(text: str, extra: list[str]) -> list[str]:
             count, first = counts.get(skill, (0, len(lowered)))
             counts[skill] = (count + len(matches), min(first, matches[0].start()))
     ranked = sorted(counts.items(), key=lambda item: (-item[1][0], item[1][1]))
-    return [skill for skill, _ in ranked[:MAX_SKILLS]]
+    return [skill for skill, _ in ranked[:limit]]
 
 
 def _from_posting(draft: JobDraft, posting: dict) -> None:
@@ -299,7 +300,7 @@ def _from_posting(draft: JobDraft, posting: dict) -> None:
     description = html_to_text(html.unescape(str(posting.get("description", ""))))
     skills = posting.get("skills")
     skills_text = ", ".join(skills) if isinstance(skills, list) else str(skills or "")
-    draft.description = f"{skills_text}\n{description}"
+    draft.description = f"{description}\n\nSkills: {skills_text}" if skills_text.strip() else description
 
 
 _TITLE_PATTERNS = [
@@ -387,7 +388,9 @@ def parse_page(url: str, page_html: str, user_skills: list[str]) -> JobDraft:
     _from_titles(draft, titles, meta.get("og:site_name", ""), host)
     draft.company = draft.company or _company_from_url(url)
     page_text = "\n".join(parser.text)[:100_000]
-    text = draft.description or meta.get("og:description", "") + "\n" + page_text
+    # Without JobPosting data the page text is mostly menus and footers: keep only the summary.
+    draft.description = draft.description or meta.get("og:description", "")
+    text = draft.description + "\n" + page_text
     if draft.min_ctc is None:
         draft.min_ctc, draft.max_ctc = _salary_from_text(text)
     draft.work_mode = draft.work_mode or _work_mode(draft.role, draft.location)
@@ -421,6 +424,7 @@ def _greenhouse(url: str, user_skills: list[str]) -> JobDraft | None:
     draft.work_mode = _work_mode(draft.role, draft.location)
     draft.min_ctc, draft.max_ctc = _salary_from_text(description)
     draft.skills = find_skills(description, user_skills)
+    draft.description = description
     return draft
 
 
@@ -460,6 +464,15 @@ def _lever(url: str, user_skills: list[str]) -> JobDraft | None:
     if draft.min_ctc is None:
         draft.min_ctc, draft.max_ctc = _salary_from_text(description)
     draft.skills = find_skills(description, user_skills)
+    draft.description = description
+    return draft
+
+
+def _tidy(draft: JobDraft) -> JobDraft:
+    """Readable description: no stray spaces or blank-line runs, capped to what a job can store."""
+    text = re.sub(r"[ \t\r\f\v]+", " ", draft.description)
+    text = re.sub(r" ?\n ?", "\n", text)
+    draft.description = re.sub(r"\n{3,}", "\n\n", text).strip()[:DESCRIPTION_MAX_CHARS]
     return draft
 
 
@@ -479,10 +492,10 @@ def lookup(db: Session, user: User, url: str) -> JobDraft:
             except (FetchError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
                 draft = None  # fall back to reading the page itself
             if draft and draft.role:
-                return draft
+                return _tidy(draft)
         page = fetch_page(url)
         draft = parse_page(page.url, page.text, user.skills)
         draft.source_url = url  # keep the link the user gave, not where it redirected
-        return draft
+        return _tidy(draft)
     except FetchError as exc:
         raise BadRequestError(f"{exc}. You can still fill in the details by hand.") from None

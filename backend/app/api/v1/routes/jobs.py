@@ -26,8 +26,9 @@ from app.schemas import (
     JobPage,
     JobRead,
     JobUpdate,
+    TailorResult,
 )
-from app.services import csv_io, job_link, rate_limit
+from app.services import csv_io, job_link, rate_limit, tailor
 from app.services import jobs as job_service
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -83,7 +84,7 @@ def import_template(user: CurrentUser) -> Response:
 def import_jobs(
     db: DbSession,
     user: CurrentUser,
-    file: Annotated[UploadFile, File(description="CSV, up to 1 MB and 2000 rows")],
+    file: Annotated[UploadFile, File(description="CSV, up to 5 MB and 2000 rows")],
     dry_run: Annotated[bool, Query(description="Only check the file and report; save nothing")] = False,
 ) -> ImportResult:
     """Valid rows are imported; rows with errors or duplicates are reported and skipped."""
@@ -122,6 +123,7 @@ def job_from_link(payload: JobLinkLookup, db: DbSession, user: CurrentUser) -> J
         min_ctc=draft.min_ctc,
         max_ctc=draft.max_ctc,
         skills=draft.skills,
+        description=draft.description,
         found=draft.found(),
         source=draft.source,
     )
@@ -141,6 +143,17 @@ def get_job(job_id: int, db: DbSession, user: CurrentUser) -> JobRead:
 @router.patch("/{job_id}", response_model=JobRead, responses={404: {"description": "Job not found"}})
 def update_job(job_id: int, payload: JobUpdate, db: DbSession, user: CurrentUser) -> JobRead:
     return job_service.to_read(job_service.update_job(db, user.id, job_id, payload), user.skills)
+
+
+@router.post(
+    "/{job_id}/tailor",
+    response_model=TailorResult,
+    responses={404: {"description": "Job not found"}},
+    summary="Compare your resume with this job and suggest changes",
+)
+def tailor_resume(job_id: int, db: DbSession, user: CurrentUser) -> TailorResult:
+    """Uses the local AI model when OLLAMA_URL is set (this can take up to a minute); fixed tips otherwise."""
+    return tailor.tailor(db, user, job_service.get_job(db, user.id, job_id))
 
 
 @router.delete(

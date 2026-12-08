@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, File, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 
@@ -35,13 +35,15 @@ from app.schemas import (
     Message,
     ProfileUpdate,
     ResetPasswordRequest,
+    ResumeRead,
+    ResumeUpdate,
     SessionRead,
     SessionResponse,
     UserCreate,
     UserRead,
     VerifyEmail,
 )
-from app.services import login_throttle, rate_limit, sessions
+from app.services import login_throttle, rate_limit, resume, sessions
 from app.services import users as user_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -277,6 +279,37 @@ def me(user: CurrentUser) -> User:
 @router.patch("/me", response_model=UserRead, summary="Update name, skills or reminder preference")
 def update_me(payload: ProfileUpdate, user: CurrentUser, db: DbSession) -> User:
     return user_service.update_profile(db, user, payload)
+
+
+@router.get("/me/resume", response_model=ResumeRead, summary="Your saved resume (plain text)")
+def get_resume(user: CurrentUser) -> ResumeRead:
+    return ResumeRead(text=resume.get_text(user), updated_at=user.resume_updated_at)
+
+
+@router.put("/me/resume", response_model=ResumeRead, summary="Save your resume; empty text removes it")
+def save_resume(payload: ResumeUpdate, user: CurrentUser, db: DbSession) -> ResumeRead:
+    user = resume.save_text(db, user, payload.text)
+    return ResumeRead(text=resume.get_text(user), updated_at=user.resume_updated_at)
+
+
+@router.post(
+    "/me/resume/extract",
+    response_model=ResumeRead,
+    summary="Read the text of a resume file (PDF, DOCX, TXT); nothing is saved",
+)
+def extract_resume(
+    user: CurrentUser,
+    db: DbSession,
+    file: Annotated[UploadFile, File(description="PDF, Word (.docx) or text, up to 2 MB")],
+) -> ResumeRead:
+    rate_limit.hit(
+        db,
+        f"resume-extract:{user.id}",
+        rate_limit.Limit(20, timedelta(hours=1)),
+        "Too many files in the last hour. Paste the text of your resume instead.",
+    )
+    text = resume.extract_text(file.filename or "", file.file.read(resume.MAX_FILE_BYTES + 1))
+    return ResumeRead(text=text, updated_at=None)
 
 
 @router.post(

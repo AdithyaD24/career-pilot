@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "CareerPilot API"
-    app_version: str = "2.2.0"
+    app_version: str = "2.3.0"
     environment: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
@@ -113,6 +113,8 @@ class Settings(BaseSettings):
     imap_enabled: bool = True
     # "Add from job link": job pages fetched per user per hour.
     link_lookups_per_hour: int = 30
+    # "Tailor resume" requests per user per hour (each can take a minute of AI time).
+    tailor_per_hour: int = 20
     # Pasted messages per user per hour (each can take seconds of AI time).
     paste_max_per_hour: int = 30
     # The worker emails a daily digest of follow-ups that are due (verified emails only).

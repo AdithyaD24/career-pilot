@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, String, false, true
+from sqlalchemy import JSON, Boolean, DateTime, String, Text, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, utcnow
@@ -31,9 +31,18 @@ class User(Base):
     # IANA timezone such as "Asia/Kolkata", for "today" in reminders and weekly charts.
     # Null until the browser reports it (the frontend sets it on first sign-in); UTC meanwhile.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Plain-text resume, for "Tailor resume". Deferred: only loaded when a request needs it,
+    # not with every authenticated request.
+    resume_text: Mapped[str | None] = mapped_column(Text, nullable=True, deferred=True)
+    resume_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Deactivate instead of deleting: a disabled user's tokens stop working immediately.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    @property
+    def has_resume(self) -> bool:
+        # Uses the timestamp, so checking doesn't load the (deferred) resume text.
+        return self.resume_updated_at is not None
 
     @property
     def has_password(self) -> bool:

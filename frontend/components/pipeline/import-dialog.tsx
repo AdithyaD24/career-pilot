@@ -18,7 +18,7 @@ import { downloadImportTemplate, importJobs } from "@/lib/api";
 import { STAGES } from "@/lib/pipeline";
 import type { ImportResult } from "@/lib/types";
 
-const MAX_BYTES = 1_000_000;
+const MAX_BYTES = 5_000_000;
 
 function plural(count: number, one: string, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`;
@@ -52,7 +52,7 @@ export function ImportDialog({
     reset();
     if (!chosen) return;
     if (chosen.size > MAX_BYTES) {
-      setError("The file is larger than 1 MB. Split it into smaller files.");
+      setError("The file is larger than 5 MB. Split it into smaller files.");
       return;
     }
     setFile(chosen);
@@ -121,7 +121,7 @@ export function ImportDialog({
           >
             <FileSpreadsheet className="size-6 text-primary" />
             <span className="font-medium">{file ? file.name : "Choose a CSV file or drop it here"}</span>
-            <span className="text-xs text-muted-foreground">Up to 1 MB and 2000 rows. Excel: File → Save As → CSV.</span>
+            <span className="text-xs text-muted-foreground">Up to 5 MB and 2000 rows. Excel: File → Save As → CSV.</span>
             <input
               ref={input}
               type="file"

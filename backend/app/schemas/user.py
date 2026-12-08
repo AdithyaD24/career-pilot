@@ -53,6 +53,7 @@ class UserRead(BaseModel):
     skills: list[str]
     email_reminders: bool
     timezone: str | None = Field(description="IANA timezone; null until set (then UTC is used)")
+    has_resume: bool = Field(description="Whether a resume is saved (see /auth/me/resume)")
 
 
 class Token(BaseModel):
@@ -143,3 +144,15 @@ class ResetPasswordRequest(BaseModel):
 
 class Message(BaseModel):
     detail: str
+
+
+RESUME_MAX_CHARS = 15_000
+
+
+class ResumeRead(BaseModel):
+    text: str = Field(description="Plain text; empty when none is saved")
+    updated_at: datetime | None
+
+
+class ResumeUpdate(BaseModel):
+    text: str = Field(max_length=RESUME_MAX_CHARS, description="Plain text; empty removes the resume")

@@ -20,7 +20,8 @@ import {
   Settings,
   Sparkles,
   Trash2,
-  Upload
+  Upload,
+  WandSparkles
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,6 +37,7 @@ import { PasteMessageDialog } from "@/components/pipeline/paste-message-dialog";
 import { RecentUpdates } from "@/components/pipeline/recent-updates";
 import { type ConfirmChoice, ReviewQueue } from "@/components/pipeline/review-queue";
 import { StageCards, type StageFilter } from "@/components/pipeline/stage-cards";
+import { TailorDialog } from "@/components/pipeline/tailor-dialog";
 import { RequireAuth, useSession } from "@/components/session-provider";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -130,13 +132,15 @@ function JobRow({
   onStatus,
   onDelete,
   onHistory,
-  onEdit
+  onEdit,
+  onTailor
 }: {
   job: Job;
   onStatus: (id: number, status: JobStatus) => void;
   onDelete: (job: Job) => void;
   onHistory: (job: Job) => void;
   onEdit: (job: Job) => void;
+  onTailor: (job: Job) => void;
 }) {
   const ctc = ctcText(job);
   const reminder = followUp(job);
@@ -219,6 +223,15 @@ function JobRow({
         <Button
           variant="outline"
           size="icon"
+          onClick={() => onTailor(job)}
+          aria-label={`Tailor resume for ${job.role} at ${job.company}`}
+          title="Tailor resume"
+        >
+          <WandSparkles />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
           onClick={() => onHistory(job)}
           aria-label={`History of ${job.role} at ${job.company}`}
         >
@@ -281,6 +294,19 @@ function Dashboard() {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Job | null>(null);
   const [historyJob, setHistoryJob] = useState<Job | null>(null);
+  const [tailoringJob, setTailoringJob] = useState<Job | null>(null);
+  // A job link handed over by the browser extension or bookmarklet (/?add=<url>).
+  const [linkToAdd, setLinkToAdd] = useState("");
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const link = params.get("add");
+    if (!link) return;
+    window.history.replaceState(null, "", window.location.pathname); // a reload shouldn't add it again
+    if (/^https?:\/\//i.test(link) && link.length <= 500) {
+      setLinkToAdd(link);
+      setDialogOpen(true);
+    }
+  }, []);
   const today = useMemo(
     () =>
       new Date()
@@ -657,6 +683,7 @@ function Dashboard() {
                   onDelete={setPendingDelete}
                   onHistory={setHistoryJob}
                   onEdit={setEditingJob}
+                  onTailor={setTailoringJob}
                 />
               ))}
               {jobs.length < jobTotal && (
@@ -683,7 +710,15 @@ function Dashboard() {
         </section>
       </div>
 
-      <JobFormDialog open={dialogOpen} onOpenChange={setDialogOpen} onSaved={handleSaved} />
+      <JobFormDialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setLinkToAdd("");
+        }}
+        onSaved={handleSaved}
+        initialLink={linkToAdd}
+      />
       <JobFormDialog
         open={editingJob !== null}
         onOpenChange={(open) => !open && setEditingJob(null)}
@@ -702,6 +737,15 @@ function Dashboard() {
         onImported={(created) => {
           softRefresh();
           toast.success(`Imported ${created} opportunit${created === 1 ? "y" : "ies"}`);
+        }}
+      />
+      <TailorDialog
+        job={tailoringJob}
+        hasResume={user?.has_resume ?? false}
+        onOpenChange={(open) => !open && setTailoringJob(null)}
+        onEditJob={(job) => {
+          setTailoringJob(null);
+          setEditingJob(job);
         }}
       />
       <JobHistoryDialog job={historyJob} onOpenChange={(open) => !open && setHistoryJob(null)} onUndo={undo} />

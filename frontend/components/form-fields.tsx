@@ -48,6 +48,7 @@ export function TextAreaField<T extends FieldValues>({
   control,
   name,
   label,
+  description,
   className,
   ...textareaProps
 }: BaseProps<T> & Omit<ComponentProps<"textarea">, "name">) {
@@ -58,7 +59,15 @@ export function TextAreaField<T extends FieldValues>({
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid} className={className}>
           <FieldLabel htmlFor={name}>{label}</FieldLabel>
-          <Textarea {...textareaProps} {...field} id={name} aria-invalid={fieldState.invalid} />
+          {/* Grows with the text up to a point, then scrolls (long pasted postings). */}
+          <Textarea
+            {...textareaProps}
+            {...field}
+            id={name}
+            className="max-h-60 overflow-y-auto"
+            aria-invalid={fieldState.invalid}
+          />
+          {description && <FieldDescription>{description}</FieldDescription>}
           <FieldError errors={[fieldState.error]} />
         </Field>
       )}

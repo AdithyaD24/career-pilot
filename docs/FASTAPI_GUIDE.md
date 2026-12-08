@@ -32,6 +32,8 @@ backend/app/
 │   ├── csv_io.py            CSV export and import (with a dry run)
 │   ├── job_link.py          Read a job posting URL into a draft
 │   ├── timeline.py          Weekly activity for the chart
+│   ├── resume.py            The resume as text; reading PDF / DOCX files safely
+│   ├── tailor.py            Compare a resume with a job; AI or rule-based suggestions
 │   └── rate_limit.py        A small database-backed rate limiter
 └── api/
     ├── deps.py              Reusable dependencies (DbSession, CurrentUser)

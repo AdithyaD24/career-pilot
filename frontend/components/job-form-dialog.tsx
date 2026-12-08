@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Link2, Loader2, Plus, Save, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import { TextAreaField, TextField } from "@/components/form-fields";
@@ -45,6 +45,7 @@ const EMPTY: JobFormValues = {
   skills: "",
   source_url: "",
   notes: "",
+  description: "",
   follow_up_on: ""
 };
 
@@ -61,6 +62,7 @@ function toFormValues(job: Job): JobFormValues {
     skills: job.skills.join(", "),
     source_url: job.source_url,
     notes: job.notes,
+    description: job.description,
     follow_up_on: job.follow_up_on ?? ""
   };
 }
@@ -89,8 +91,8 @@ const FOUND_LABELS: Record<string, string> = {
 };
 
 /** Paste a job posting link; the details found on the page pre-fill the form. */
-function LinkLookup({ onDraft }: { onDraft: (draft: JobDraft) => void }) {
-  const [url, setUrl] = useState("");
+function LinkLookup({ onDraft, initialUrl = "" }: { onDraft: (draft: JobDraft) => void; initialUrl?: string }) {
+  const [url, setUrl] = useState(initialUrl);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -119,6 +121,15 @@ function LinkLookup({ onDraft }: { onDraft: (draft: JobDraft) => void }) {
       setBusy(false);
     }
   };
+
+  // Opened with a link (from the browser extension or bookmarklet): read it straight away.
+  const started = useRef(false);
+  useEffect(() => {
+    if (initialUrl && !started.current) {
+      started.current = true;
+      void lookup();
+    }
+  }, [initialUrl]);
 
   return (
     <div className="link-lookup">
@@ -200,12 +211,15 @@ export function JobFormDialog({
   open,
   onOpenChange,
   job,
-  onSaved
+  onSaved,
+  initialLink = ""
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   job?: Job | null;
   onSaved: (job: Job, created: boolean) => void;
+  /** Start with this job link and read it (when adding). */
+  initialLink?: string;
 }) {
   const form = useForm<JobFormValues>({ resolver: zodResolver(jobSchema), defaultValues: EMPTY });
   const { isSubmitting, errors } = form.formState;
@@ -229,7 +243,8 @@ export function JobFormDialog({
       min_ctc: keep(current.min_ctc, draft.min_ctc === null ? "" : String(draft.min_ctc)),
       max_ctc: keep(current.max_ctc, draft.max_ctc === null ? "" : String(draft.max_ctc)),
       skills: keep(current.skills, draft.skills.join(", ")),
-      source_url: keep(current.source_url, draft.source_url)
+      source_url: keep(current.source_url, draft.source_url),
+      description: keep(current.description, draft.description ?? "")
     });
   };
 
@@ -257,7 +272,7 @@ export function JobFormDialog({
         </DialogHeader>
 
         <div className="-mx-4 overflow-y-auto px-4 pb-1">
-          {!editing && open && <LinkLookup onDraft={applyDraft} />}
+          {!editing && open && <LinkLookup key={initialLink} onDraft={applyDraft} initialUrl={initialLink} />}
           <form id="job-form" onSubmit={form.handleSubmit(onSubmit)} noValidate>
             <FieldGroup className="grid gap-4 sm:grid-cols-2">
               <TextField control={form.control} name="company" label="Company" />
@@ -289,6 +304,14 @@ export function JobFormDialog({
                 name="notes"
                 label="Notes"
                 rows={3}
+                className="sm:col-span-2"
+              />
+              <TextAreaField
+                control={form.control}
+                name="description"
+                label="Job description (optional)"
+                description="Paste the posting's text. Tailor resume compares it with your resume."
+                rows={4}
                 className="sm:col-span-2"
               />
             </FieldGroup>

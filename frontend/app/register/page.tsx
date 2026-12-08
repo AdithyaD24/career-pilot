@@ -10,6 +10,7 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { GoogleButton } from "@/components/auth/google-button";
 import { PasswordField, TextField } from "@/components/form-fields";
 import { useRedirectIfSignedIn, useSession } from "@/components/session-provider";
+import { nextPath, useNextHref } from "@/lib/redirect";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
@@ -25,12 +26,13 @@ export default function RegisterPage() {
 
   const { signIn } = useSession();
   useRedirectIfSignedIn();
+  const otherHref = useNextHref("/login");
 
   const onSubmit = async (values: RegisterValues) => {
     try {
       // confirmPassword is only checked here in the browser; the API needs the password once.
       signIn(await register(values.email, values.fullName, values.password));
-      router.replace("/");
+      router.replace(nextPath());
     } catch (error) {
       form.setError("root", { message: error instanceof Error ? error.message : "Sign-up failed" });
     }
@@ -45,7 +47,7 @@ export default function RegisterPage() {
       footer={
         <span>
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-primary hover:underline">
+          <Link href={otherHref} className="font-semibold text-primary hover:underline">
             Sign in
           </Link>
         </span>

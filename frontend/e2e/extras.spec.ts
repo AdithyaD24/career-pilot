@@ -90,6 +90,7 @@ test("add from a job link fills in the form", async ({ page }) => {
         min_ctc: 30,
         max_ctc: 45,
         skills: ["Terraform", "Kubernetes"],
+        description: "Run our platform on Kubernetes with Terraform.",
         found: ["company", "role", "location", "work_mode", "min_ctc", "skills"],
         source: "Lever"
       }

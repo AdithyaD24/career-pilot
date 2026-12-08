@@ -116,7 +116,7 @@ def test_import_rejects_files_it_cannot_read(auth_client: TestClient):
     status, detail = status_and_detail(b"Company,Role\n" + b"Acme,Dev\n" * 2001)
     assert status == 400 and "2000 rows" in detail
     status, detail = status_and_detail(b"x" * (csv_io.MAX_FILE_BYTES + 10))
-    assert status == 400 and "1 MB" in detail
+    assert status == 400 and "5 MB" in detail
 
 
 def test_import_reads_semicolons_and_windows_encoding(auth_client: TestClient):

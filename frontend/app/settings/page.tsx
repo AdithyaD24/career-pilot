@@ -21,6 +21,8 @@ import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 
 import { PasswordField, TextField } from "@/components/form-fields";
+import { BrowserCard } from "@/components/settings/browser-card";
+import { ResumeCard } from "@/components/settings/resume-card";
 import { ThemeChoice, ThemeToggle } from "@/components/theme-toggle";
 import { RequireAuth, useSession } from "@/components/session-provider";
 import { Button } from "@/components/ui/button";
@@ -463,7 +465,9 @@ function Settings() {
       <h1 className="mb-8 text-4xl">Settings</h1>
       <div className="grid gap-5">
         <ProfileCard user={user} onSaved={setUser} />
+        <ResumeCard user={user} onSaved={setUser} />
         <AppearanceCard user={user} onSaved={setUser} />
+        <BrowserCard />
         <EmailCard user={user} />
         <PasswordCard user={user} onSaved={setUser} />
         <SessionsCard />

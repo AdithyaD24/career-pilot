@@ -31,8 +31,13 @@ This repository demonstrates production-oriented skills commonly requested in Re
   everything out; files open cleanly in Excel and Google Sheets
 - **Applications over time**: a weekly chart of applications and replies (8 weeks to 6 months),
   with a table view
+- **Tailor resume**: save your resume once (paste it, or read it from a PDF or Word file). For each
+  job, see which of its skills your resume shows and which it misses, with concrete changes to
+  make. With a local AI model, you also get a summary and edits written for that job.
+- **Save jobs from your browser**: a Chrome/Edge extension and a bookmarklet open CareerPilot with
+  the posting already read
 - **Dark mode** (light, dark or follow the device)
-- Settings: your own skills (for match scores), theme, timezone, password, signed-in devices, delete account
+- Settings: your own skills (for match scores), resume, theme, timezone, password, signed-in devices, delete account
 - Secure cookie sessions that renew while you work and ask "Still there?" when you're idle
 - Add, update, and delete job applications
 - Deterministic match scoring against a developer profile
@@ -80,6 +85,14 @@ pip install -r requirements-dev.txt
 cp .env.example .env
 alembic upgrade head
 uvicorn app.main:app --reload
+```
+
+Worker, in a second terminal: syncs connected mailboxes and sends follow-up reminders. The app
+works without it; those two things then just don't happen on their own.
+
+```bash
+cd backend && source .venv/bin/activate
+python -m app.worker
 ```
 
 Frontend (http://localhost:3000):
@@ -187,12 +200,39 @@ connect one mailbox of each kind.
   spreadsheet. Common column names are recognised ("Company", "Organisation", "Position", "Status",
   "Date applied", "CTC"...), and stage words such as "Interviewing" or "Ghosted" are mapped onto the
   pipeline. Every file is checked first. Rows that already exist (same company and role) are
-  skipped, and rows with problems are listed with the reason. Limit: 1 MB and 2,000 rows.
+  skipped, and rows with problems are listed with the reason. Limit: 5 MB and 2,000 rows.
 - **Add from a job link** reads the posting's public page once and fills in only the empty fields.
   Greenhouse and Lever postings use their public APIs; other sites need schema.org `JobPosting`
   data (most career sites have it). Only public `http(s)` addresses are fetched, and every redirect
   is re-checked. Pages are capped at 2 MB and 15 seconds. LinkedIn and other sites that block
   automated reading say so, and you can type the details in yourself.
+
+## Tailor resume
+
+Save your resume in **Settings → Resume**. Paste it, or **Read from a file** (PDF, Word .docx or
+text, up to 2 MB; scanned images have no text to read). The file is read once into text, which you
+check before saving; only the text is stored. Then click the wand button on any job.
+
+- **Always:** the job's skills (from its skill list and its description) are compared with your
+  resume and profile skills: *In your resume* and *Not in your resume*. Tips follow from that.
+- **With `OLLAMA_URL` set:** the local model also writes a summary for this job and specific edits
+  to your bullets. It runs on your own machine or server, so the resume never goes to a
+  third-party AI service. It is told to use only facts from your resume, and the posting is treated
+  as untrusted text. Still, check every line before you use it.
+- Jobs added from a link keep the posting's text in **Job description**. For other jobs, paste it
+  into the job (Edit) for better results.
+
+## Save jobs from your browser
+
+- **Extension (Chrome, Edge, Brave):** load the [`extension`](extension/) folder with **Load
+  unpacked** on `chrome://extensions`, then enter your CareerPilot address in its options. Click
+  its button on a posting, or right-click a link → **Save link to CareerPilot**.
+- **Bookmarklet (any browser):** drag the button from **Settings → Save jobs from your browser**
+  to your bookmarks bar.
+
+Both open `<your CareerPilot>/?add=<link>`. The form opens and reads the link. Nothing is saved
+until you click Save. If you aren't signed in, you return to the form after signing in. The
+extension never sees your account: it only opens that address.
 
 ## Sessions and security
 
@@ -292,6 +332,7 @@ Keep `workers × replicas × that` under your Supabase plan's connection limit.
 | `EMAIL_VERIFICATION_EXPIRE_HOURS` | `48` | Email confirmation link lifetime |
 | `PASTE_MAX_PER_HOUR` | `30` | Pasted messages per user per hour |
 | `LINK_LOOKUPS_PER_HOUR` | `30` | "Add from job link" lookups per user per hour |
+| `TAILOR_PER_HOUR` | `20` | "Tailor resume" requests per user per hour |
 | `SIGNUP_MAX_PER_IP_PER_HOUR` | `10` | New accounts per client IP per hour |
 | `FOLLOW_UP_REMINDERS_ENABLED` | `true` | Worker emails due follow-ups (confirmed emails only) |
 | `SEED_DEMO_DATA` | `false` | Create `demo@careerpilot.dev` / `demo-password` with sample jobs (never in production) |
@@ -341,6 +382,9 @@ session cookies (plus an `X-CSRF-Token` header on changes), and API clients can 
 | `GET` | `/api/v1/auth/sessions` | Devices where you're signed in |
 | `DELETE` | `/api/v1/auth/sessions/{id}` | Sign out one device |
 | `PATCH` | `/api/v1/auth/me` | Update name, skills, timezone, reminder preference |
+| `GET` | `/api/v1/auth/me/resume` | Your saved resume (plain text) |
+| `PUT` | `/api/v1/auth/me/resume` | Save your resume; empty text removes it |
+| `POST` | `/api/v1/auth/me/resume/extract` | Read the text of a PDF, DOCX or TXT file (multipart `file`; nothing is saved) |
 | `POST` | `/api/v1/auth/change-password` | Change (or first set) the password; signs out other devices |
 | `DELETE` | `/api/v1/auth/me` | Delete the account and all its data |
 | `POST` | `/api/v1/auth/verify-email` | Confirm the email with the emailed token |
@@ -354,6 +398,7 @@ session cookies (plus an `X-CSRF-Token` header on changes), and API clients can 
 | `GET` | `/api/v1/jobs/import/template` | A CSV template with an example row |
 | `POST` | `/api/v1/jobs/import` | Import a CSV (multipart `file`; `?dry_run=true` only checks it) |
 | `POST` | `/api/v1/jobs/from-link` | Read a job posting URL into a draft (nothing is saved) |
+| `POST` | `/api/v1/jobs/{id}/tailor` | Compare your resume with the job; suggested changes |
 | `GET` | `/api/v1/jobs/{id}` | Get one job |
 | `PATCH` | `/api/v1/jobs/{id}` | Partially update a job |
 | `DELETE` | `/api/v1/jobs/{id}` | Delete a job |
@@ -375,8 +420,8 @@ session cookies (plus an `X-CSRF-Token` header on changes), and API clients can 
 
 ## Roadmap
 
-- Browser extension for importing listings
-- LLM-assisted resume tailoring
+- Publish the extension on the Chrome Web Store
+- Cover-letter drafts from the same resume and posting
 
 ## License
 

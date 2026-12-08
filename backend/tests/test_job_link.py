@@ -91,6 +91,8 @@ def test_lookup_endpoint(auth_client: TestClient, pages: dict[str, str]):
         body["company"] == "Acme Technologies" and body["source_url"] == "https://careers.acme.example/jobs/1"
     )
     assert set(body["found"]) >= {"company", "role", "location", "min_ctc", "skills"}
+    assert body["description"].startswith("We use Python, FastAPI and PostgreSQL on AWS. Python everywhere.")
+    assert "<p>" not in body["description"] and "Get some rest!" in body["description"]
 
     missing = auth_client.post(LINK, json={"url": "https://careers.acme.example/jobs/404"})
     assert missing.status_code == 400 and "by hand" in missing.json()["detail"]

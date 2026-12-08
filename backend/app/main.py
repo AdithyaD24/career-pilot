@@ -57,7 +57,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         # Cookies (the session) are only sent cross-origin when credentials are allowed,
         # which in turn requires an explicit list of origins (never "*").
         allow_credentials=True,

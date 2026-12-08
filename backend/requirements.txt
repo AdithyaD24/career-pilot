@@ -11,3 +11,4 @@ python-multipart==0.0.34
 email-validator==2.4.0
 # IANA timezone data, so zoneinfo works in slim images without the OS tzdata package
 tzdata==2026.6
+pypdf==7.3.0

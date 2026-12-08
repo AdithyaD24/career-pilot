@@ -52,6 +52,8 @@ class Job(Base):
     skills: Mapped[list[str]] = mapped_column(JSON, default=list)
     source_url: Mapped[str] = mapped_column(String(500), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
+    # The posting's text (filled from a job link or pasted), used by "Tailor resume".
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
     follow_up_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # The follow_up_on date we last sent a reminder for, so each date is reminded once.
     follow_up_reminded_on: Mapped[date | None] = mapped_column(Date, nullable=True)

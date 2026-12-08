@@ -26,6 +26,7 @@ import {
   sessionStore,
   setUser
 } from "@/lib/session";
+import { loginHref, nextPath } from "@/lib/redirect";
 import type { SessionResponse, User } from "@/lib/types";
 
 /** Renew this long before the access token expires. */
@@ -73,7 +74,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
   const router = useRouter();
   useEffect(() => {
-    if (status === "anonymous") router.replace("/login");
+    if (status === "anonymous") router.replace(loginHref()); // come back here after signing in
   }, [status, router]);
   if (status === "offline") {
     return (
@@ -111,7 +112,7 @@ export function useRedirectIfSignedIn() {
   const { status } = useSession();
   const router = useRouter();
   useEffect(() => {
-    if (status === "authenticated") router.replace("/");
+    if (status === "authenticated") router.replace(nextPath());
   }, [status, router]);
 }
 
@@ -218,7 +219,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signInAgain = () => {
     setPrompt(null);
     markAnonymous({ broadcast: true });
-    router.replace("/login");
+    router.replace(loginHref());
   };
 
   const value: SessionContextValue = { ...state, signIn, signOut, setUser };

@@ -32,7 +32,7 @@ from app.schemas import JobCreate
 from app.services.activity import change_status
 from app.services.pipeline import STAGE_LABELS
 
-MAX_FILE_BYTES = 1_000_000
+MAX_FILE_BYTES = 5_000_000  # room for job descriptions (up to 10,000 characters each)
 MAX_ROWS = 2000
 MAX_REPORTED_ERRORS = 50
 
@@ -49,6 +49,7 @@ EXPORT_COLUMNS = [
     ("Job URL", "source_url"),
     ("Follow up on", "follow_up_on"),
     ("Notes", "notes"),
+    ("Job description", "description"),
     ("Added on", "created_at"),
     ("Last updated", "updated_at"),
 ]
@@ -67,6 +68,7 @@ HEADER_ALIASES = {
     "source_url": {"joburl", "url", "link", "joblink", "sourceurl", "posting", "listing", "joblisting"},
     "follow_up_on": {"followupon", "followup", "followupdate", "nextfollowup", "remindon"},
     "notes": {"notes", "note", "comments", "comment", "remarks"},
+    "description": {"jobdescription", "description", "jd", "details", "jobdetails"},
     "created_at": {
         "addedon",
         "dateadded",
@@ -198,6 +200,7 @@ def template_csv() -> str:
             "https://example.com/jobs/123",
             "",
             "Referred by Priya",
+            "",
             date.today().isoformat(),
         ]
     )
@@ -298,7 +301,7 @@ def _parse_work_mode(value: str) -> WorkMode | None:
 def _row_to_job(values: dict[str, str]) -> tuple[JobCreate, date | None]:
     """One CSV row (field -> text) into a validated job. Raises ValueError with a readable message."""
     data: dict = {}
-    for name in ("company", "role", "location", "source_url", "notes"):
+    for name in ("company", "role", "location", "source_url", "notes", "description"):
         if values.get(name):
             data[name] = values[name]
     data["status"] = _parse_status(values.get("status", ""))
@@ -336,7 +339,7 @@ def _decode(content: bytes) -> str:
 def read_csv(db: Session, user_id: int, content: bytes) -> ImportReport:
     """Parse and validate the file. Saves nothing."""
     if len(content) > MAX_FILE_BYTES:
-        raise BadRequestError("The file is larger than 1 MB. Split it into smaller files.")
+        raise BadRequestError("The file is larger than 5 MB. Split it into smaller files.")
     text = _decode(content)
     try:
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")

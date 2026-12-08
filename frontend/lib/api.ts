@@ -16,7 +16,9 @@ import type {
   JobPage,
   JobStatus,
   MessageOutcome,
+  Resume,
   SessionResponse,
+  TailorResult,
   User
 } from "./types";
 
@@ -176,6 +178,15 @@ export const getTimeline = (weeks: number) => request<Timeline>(`/analytics/time
 export const exportJobs = () => download("/jobs/export", "careerpilot-jobs.csv");
 export const downloadImportTemplate = () =>
   download("/jobs/import/template", "careerpilot-import-template.csv");
+export const getResume = () => request<Resume>("/auth/me/resume");
+export const saveResume = (text: string) =>
+  request<Resume>("/auth/me/resume", { method: "PUT", body: JSON.stringify({ text }) });
+/** Read the text of a resume file (PDF, DOCX, TXT). Nothing is saved. */
+export const extractResume = (file: File) => {
+  const body = new FormData();
+  body.append("file", file);
+  return request<Resume>("/auth/me/resume/extract", { method: "POST", body });
+};
 export const importJobs = (file: File, dryRun: boolean) => {
   const body = new FormData();
   body.append("file", file);
@@ -183,6 +194,7 @@ export const importJobs = (file: File, dryRun: boolean) => {
 };
 export const jobFromLink = (url: string) =>
   request<JobDraft>("/jobs/from-link", { method: "POST", body: JSON.stringify({ url }) });
+export const tailorJob = (id: number) => request<TailorResult>(`/jobs/${id}/tailor`, { method: "POST" });
 export const createJob = (job: JobInput) =>
   request<Job>("/jobs", { method: "POST", body: JSON.stringify(job) });
 export const updateStatus = (id: number, status: JobStatus) =>

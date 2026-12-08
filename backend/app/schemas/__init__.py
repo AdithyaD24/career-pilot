@@ -23,6 +23,7 @@ from app.schemas.job import (
     JobPage,
     JobRead,
     JobUpdate,
+    TailorResult,
 )
 from app.schemas.user import (
     ChangePassword,
@@ -32,6 +33,8 @@ from app.schemas.user import (
     Message,
     ProfileUpdate,
     ResetPasswordRequest,
+    ResumeRead,
+    ResumeUpdate,
     SessionRead,
     SessionResponse,
     Token,
@@ -73,6 +76,9 @@ __all__ = [
     "JobPage",
     "JobRead",
     "JobUpdate",
+    "TailorResult",
+    "ResumeRead",
+    "ResumeUpdate",
     "Message",
     "ResetPasswordRequest",
     "Token",

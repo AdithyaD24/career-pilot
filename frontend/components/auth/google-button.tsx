@@ -8,6 +8,7 @@ import { useSession } from "@/components/session-provider";
 import { FieldSeparator } from "@/components/ui/field";
 import { googleLogin } from "@/lib/api";
 import { GOOGLE_CLIENT_ID } from "@/lib/config";
+import { nextPath } from "@/lib/redirect";
 
 /**
  * "Sign in with Google". Google's button gives us an ID token (credential); the
@@ -30,7 +31,7 @@ export function GoogleButton({ mode }: { mode: "signin" | "signup" }) {
             if (!credential) return;
             try {
               signIn(await googleLogin(credential));
-              router.replace("/");
+              router.replace(nextPath());
             } catch (error) {
               toast.error(error instanceof Error ? error.message : "Google sign-in failed");
             }

@@ -23,6 +23,8 @@ export interface Job {
   source_url: string;
   notes: string;
   follow_up_on: string | null;
+  /** The posting's text (from a job link, or pasted), used by Tailor resume. */
+  description: string;
   /** Null when the job lists no skills. */
   match_score: number | null;
   created_at: string;
@@ -41,6 +43,7 @@ export interface User {
   email_reminders: boolean;
   /** IANA timezone; null until the browser reports it. */
   timezone: string | null;
+  has_resume: boolean;
 }
 
 /** Returned by sign-in and refresh. The tokens are also set as httpOnly cookies. */
@@ -190,6 +193,23 @@ export interface JobDraft {
   min_ctc: number | null;
   max_ctc: number | null;
   skills: string[];
+  description: string;
   found: string[];
   source: string;
+}
+
+export interface Resume {
+  text: string;
+  updated_at: string | null;
+}
+
+/** How a resume lines up with one job, and what to change. */
+export interface TailorResult {
+  source: "ai" | "rules";
+  model: string | null;
+  matched_skills: string[];
+  missing_skills: string[];
+  summary: string;
+  suggestions: string[];
+  notes: string[];
 }

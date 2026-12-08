@@ -7,7 +7,7 @@ generate the OpenAPI docs at /docs.
 """
 
 from datetime import date, datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, model_validator
 
@@ -41,6 +41,7 @@ def _check_url(value: str) -> str:
 SourceUrl = Annotated[str, Field(max_length=500), AfterValidator(_check_url)]
 Skill = Annotated[str, Field(max_length=50)]
 Skills = Annotated[list[Skill], Field(max_length=30), AfterValidator(_clean_skills)]
+DESCRIPTION_MAX_CHARS = 10_000
 Ctc = Annotated[int, Field(ge=0, le=500, description="Annual CTC in lakhs (LPA)")]
 
 
@@ -56,6 +57,9 @@ class JobBase(BaseModel):
     source_url: SourceUrl = ""
     notes: str = Field(default="", max_length=5000)
     follow_up_on: date | None = None
+    description: str = Field(
+        default="", max_length=DESCRIPTION_MAX_CHARS, description="The posting's text, used by Tailor resume"
+    )
 
 
 class JobCreate(JobBase):
@@ -84,6 +88,7 @@ class JobUpdate(BaseModel):
     source_url: SourceUrl | None = None
     notes: str | None = Field(default=None, max_length=5000)
     follow_up_on: date | None = None
+    description: str | None = Field(default=None, max_length=DESCRIPTION_MAX_CHARS)
 
     @model_validator(mode="after")
     def reject_null_for_required_fields(self) -> Self:
@@ -127,6 +132,7 @@ class JobDraftRead(BaseModel):
     min_ctc: int | None
     max_ctc: int | None
     skills: list[str]
+    description: str = Field(description="The posting's text (plain, at most 10,000 characters)")
     found: list[str] = Field(description="Which fields were found on the page")
     source: str = Field(
         description="Where they came from: Greenhouse, Lever, schema.org JobPosting, page title"
@@ -154,3 +160,15 @@ class ImportResult(BaseModel):
     errors: list[ImportRowError] = Field(description="The first 50 errors")
     unknown_columns: list[str] = Field(description="Columns that were not recognised and were ignored")
     preview: list[ImportPreview] = Field(description="The first few jobs to be imported")
+
+
+class TailorResult(BaseModel):
+    """How a resume lines up with one job, and what to change. Nothing is saved."""
+
+    source: Literal["ai", "rules"] = Field(description="ai: written by the local model; rules: fixed tips")
+    model: str | None = Field(description="The Ollama model used, when source is ai")
+    matched_skills: list[str] = Field(description="Skills the job asks for that your resume or profile shows")
+    missing_skills: list[str] = Field(description="Skills the job asks for that your resume doesn't mention")
+    summary: str = Field(description="A suggested resume summary for this job (ai only; empty otherwise)")
+    suggestions: list[str] = Field(description="Concrete changes to make")
+    notes: list[str] = Field(description="Why results may be limited, e.g. no job description yet")

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CareerPilot extension options</title>
+    <style>
+      body {
+        min-width: 360px;
+        margin: 16px;
+        color: #172019;
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 16px;
+      }
+      p {
+        margin: 0 0 12px;
+        color: #687069;
+      }
+      label {
+        display: block;
+        margin-bottom: 4px;
+        font-weight: 600;
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 7px 9px;
+        border: 1px solid #dfe4df;
+        border-radius: 8px;
+        font: inherit;
+      }
+      button {
+        margin-top: 10px;
+        padding: 7px 14px;
+        border: 0;
+        border-radius: 8px;
+        color: #fff;
+        background: #176b42;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #status {
+        min-height: 1.5em;
+        margin-top: 8px;
+      }
+      .error {
+        color: #b4373a;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          color: #e8ece9;
+          background: #151b17;
+        }
+        p {
+          color: #9ba59e;
+        }
+        input {
+          color: inherit;
+          background: #0e1310;
+          border-color: #2a332d;
+        }
+        button {
+          color: #0e1310;
+          background: #45b883;
+        }
+        .error {
+          color: #eb6263;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>CareerPilot address</h1>
+    <p>Where your CareerPilot site runs. Copy it from CareerPilot → Settings → Save jobs from your browser.</p>
+    <form id="form">
+      <label for="app-url">Address</label>
+      <input id="app-url" type="url" placeholder="https://careerpilot.example.com" required />
+      <button type="submit">Save</button>
+      <div id="status" role="status"></div>
+    </form>
+    <script src="options.js"></script>
+  </body>
+</html>

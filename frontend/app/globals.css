@@ -770,6 +770,88 @@
     background: color-mix(in srgb, var(--mint) 45%, var(--white));
   }
 
+  /* Tailor resume */
+  .tailor-heading {
+    margin-bottom: 8px;
+    letter-spacing: 0; /* small heading: the display font's tight spacing would run words together */
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .tailor-skills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tailor-skills li {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .tailor-skills-have li {
+    color: var(--accent-foreground);
+    background: var(--mint);
+  }
+
+  .tailor-skills-missing li {
+    color: var(--due-ink);
+    background: color-mix(in srgb, var(--orange) 14%, var(--white));
+  }
+
+  .tailor-summary {
+    padding: 12px 14px;
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    background: var(--cream);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .tailor-list {
+    display: grid;
+    gap: 8px;
+    padding-left: 20px;
+    list-style: decimal;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .tailor-notes {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--cream);
+    color: var(--ink-soft);
+    font-size: 13px;
+  }
+
+  .tailor-notes li {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* Bookmarklet: looks like a button, is a link you drag to the bookmarks bar */
+  .bookmarklet {
+    display: inline-flex;
+    width: fit-content;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: 1px solid var(--green);
+    border-radius: 8px;
+    color: var(--accent-foreground);
+    background: var(--mint);
+    font-weight: 600;
+    cursor: grab;
+  }
+
   /* CSV import */
   .drop-zone {
     padding: 22px;
